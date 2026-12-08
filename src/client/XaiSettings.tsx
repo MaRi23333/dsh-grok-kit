@@ -11,9 +11,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { XaiOAuthSettingsKey } from './locales.ts'
-import { CapabilitiesView } from './capabilities-view.tsx'
 import { QuotaView } from './quota-view.tsx'
 import { mediaTogglePatch } from './media-options.ts'
+import { formatBytes } from './video-view.tsx'
 import { SettingsStyles } from './settings-ui.tsx'
 
 const STATUS_PATH = '/plugins/dsh-grok-kit/auth/status'
@@ -144,22 +144,23 @@ const stickyBarStyle: CSSProperties = {
 
 function sourceBadge(source: CatalogSource | undefined): { text: string; color: string } {
   switch (source) {
-    case 'live': return { text: 'Live', color: 'var(--dsw-alias-state-success-primary, #22a06b)' }
+    // --gk-success, not the raw success token: that green is 2.28:1 on white.
+    case 'live': return { text: 'Live', color: 'var(--gk-success)' }
     case 'cache': return { text: 'Cached', color: 'var(--gk-muted)' }
-    case 'fallback': return { text: 'Fallback', color: 'var(--dsw-alias-label-tertiary, #81858c)' }
-    case undefined: return { text: '—', color: 'var(--dsw-alias-label-tertiary, #81858c)' }
-    default: return { text: '—', color: 'var(--dsw-alias-label-tertiary, #81858c)' }
+    case 'fallback': return { text: 'Fallback', color: 'var(--gk-muted)' }
+    case undefined: return { text: '—', color: 'var(--gk-muted)' }
+    default: return { text: '—', color: 'var(--gk-muted)' }
   }
 }
 
 function dotStyle(status: AccountStatus['status']): CSSProperties {
   const color = status === 'signed-in'
-    ? 'var(--dsw-alias-state-success-primary, #22a06b)'
+    ? 'var(--gk-success)'
     : status === 'error'
-      ? 'var(--dsw-alias-state-error-primary, #d92d20)'
+      ? 'var(--gk-danger)'
       : status === 'signing-in' || status === 'loading'
         ? 'var(--gk-muted)'
-        : 'var(--dsw-alias-label-tertiary, #81858c)'
+        : 'var(--gk-muted)'
   return { width: 9, height: 9, borderRadius: '50%', flex: '0 0 auto', background: color }
 }
 
@@ -248,10 +249,8 @@ export function XaiSettings({ t }: XaiOAuthSettingsProps) {
   const mediaImageRef = useRef<HTMLInputElement | null>(null)
   const mediaVideoRef = useRef<HTMLInputElement | null>(null)
   // Bumped by every account-changing action (sign-in, Grok import, sign-out).
-  // Together with the account status it keys <CapabilitiesView/> so the panel
-  // remounts: fresh fetches, aborted in-flight work, revoked blob URLs, and no
-  // task rows or diagnostics carried over from the previous account — even an
-  // A→B import that stays "signed-in" gets a new key.
+  // It keys <QuotaView/> so a previous account's reading never survives a
+  // switch — even an A→B import that stays "signed-in" gets a new key.
   const [accountGeneration, setAccountGeneration] = useState(0)
   // Active page. Only the active page body is mounted; every draft it owns
   // still lives here, so switching pages never discards an unsaved edit.
@@ -263,9 +262,6 @@ export function XaiSettings({ t }: XaiOAuthSettingsProps) {
     mediaConfirmRef.current?.focus({ preventScroll: true })
     mediaConfirmRef.current?.scrollIntoView({ block: 'center' })
   }, [page, pendingMediaGroup])
-  // A saved video choice/revocation also invalidates the local runtime
-  // capability snapshot, without probing upstream or reloading the account.
-  const [capabilityGeneration, setCapabilityGeneration] = useState(0)
 
   type OptionsPayload = {
     options?: Partial<Record<OptionKey, OptionValue>>
@@ -424,7 +420,6 @@ export function XaiSettings({ t }: XaiOAuthSettingsProps) {
       for (const key of keys) remaining.delete(key)
       optionsDirtyRef.current = remaining
       setOptionsFeedback({ page: pageId, state: 'saved' })
-      if (keys.includes('videoTool') || keys.includes('mediaRiskAcknowledged')) setCapabilityGeneration(generation => generation + 1)
     } catch {
       setOptionsFeedback({ page: pageId, state: 'error' })
     } finally {
@@ -449,7 +444,6 @@ export function XaiSettings({ t }: XaiOAuthSettingsProps) {
       for (const key of keys) remaining.delete(key)
       optionsDirtyRef.current = remaining
       setOptionsFeedback({ page: pageId, state: 'saved' })
-      if (pageId === 'media') setCapabilityGeneration(generation => generation + 1)
     } catch {
       setOptionsFeedback({ page: pageId, state: 'error' })
     } finally {
@@ -852,8 +846,12 @@ export function XaiSettings({ t }: XaiOAuthSettingsProps) {
             </div>
           ) : null}
           <p className="gk-hint">{t('mediaRiskHint')}</p>
-          <details className="gk-details"><summary>{t('optionsHowTo')}</summary><div className="gk-stack"><p className="gk-hint">{t('optionsHint')}</p><p className="gk-hint">{`${t('videoModelLabel')}: ${String(options.videoModel ?? '—')}`}</p><p className="gk-hint">{`${t('videoMaxBytesLabel')}: ${String(options.videoMaxBytes ?? '—')}`}</p></div></details>
-          <CapabilitiesView key={`${accountKey}:${String(capabilityGeneration)}`} t={t} signedIn={status.status === 'signed-in'} />
+          <details className="gk-details"><summary>{t('optionsHowTo')}</summary><div className="gk-stack"><p className="gk-hint">{t('optionsHint')}</p><p className="gk-hint">{`${t('videoModelLabel')}: ${String(options.videoModel ?? '—')}`}</p><p className="gk-hint">{`${t('videoMaxBytesLabel')}: ${typeof options.videoMaxBytes === 'number' && Number.isFinite(options.videoMaxBytes) ? formatBytes(options.videoMaxBytes) : '—'}`}</p></div></details>
+          {/* The capability snapshot and the local video task list (with
+              clear/archive actions) live on the conversation-page
+              "Generated videos" tab now, not here — this page keeps only the
+              switches so enabling/disabling stays next to Save/Reset. */}
+          <p className="gk-hint">{t('mediaManageHint')}</p>
         </div>
       ) : null}
 

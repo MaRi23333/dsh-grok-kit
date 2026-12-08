@@ -16,9 +16,9 @@ export const XAI_OAUTH_ROUTE = 'xai-oauth'
 export const XAI_OAUTH_AUTH_FILENAME = '.xai-oauth-auth.json'
 
 /** Preferred chat model when the live or installed catalog includes it. */
-export const PREFERRED_XAI_OAUTH_MODEL = 'grok-4.6'
+export const PREFERRED_XAI_OAUTH_MODEL = 'grok-4.7'
 
-/** Fallback model when the installed pi-ai catalog has no grok-4.6. */
+/** Fallback model when the installed pi-ai catalog has no grok-4.7. */
 export const DEFAULT_XAI_OAUTH_MODEL = 'grok-4.5'
 
 /** Provider idle ceiling used by the composite route. */

@@ -103,9 +103,7 @@ jobs:
           version: 11.21.0
 
       - name: Isolated pack-install smoke
-        run: |
-          npm install -g @deepseek-ai/dsh@0.2.0-rc.2
-          node scripts/pack-install-smoke.mjs
+        run: node scripts/pack-install-smoke.mjs
 
       - name: Publish to npm
         run: npm publish --ignore-scripts --access public

@@ -1,7 +1,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 
-interface SearchRequest { sessionId?: string; purpose?: GenerateOptions['purpose'] }
+/**
+ * `purpose` is only ever tested for presence here, so it is widened to the
+ * plain string a 0.2.0–0.2.2 host declares (`'compaction' | 'session-title'`)
+ * as well as the open `GenerateOptions<string>` of 0.2.3+. Using the host's
+ * own generic would fail to compile on the older, non-generic declaration.
+ */
+interface SearchRequest { sessionId?: string; purpose?: GenerateOptions['purpose'] | string }
 const requests = new AsyncLocalStorage<SearchRequest>()
 
 export function isAuxiliaryRequest(sessionId: string): boolean {

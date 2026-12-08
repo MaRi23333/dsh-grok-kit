@@ -4,9 +4,11 @@
 
 给人和其他自动化 agent 用的完整步骤。
 
+> 分支范围：Core `0.2.3-alpha.3` 适配和对话页视频管理尚未发布到 npm。下文 npm 和上游 Git 示例安装的是上游发行版，其宿主要求以对应发行版为准。使用本分支时，请按「开发安装」构建本地检出目录，而不是克隆上游。
+
 ## 先决条件
 
-- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI（当前冻结支持 **0.2.0-rc.2**，配套 `@earendil-works/pi-ai@0.87.1`，Node 22/24；不再支持旧 0.1 宿主线）。桌面界面安装不要求 PATH 上有 `dsh`
+- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI，Core 为 **0.2.2-rc.5** 或 **0.2.3-alpha.4**（rc 与 alpha 两条线的最新版本），由宿主提供 `@earendil-works/pi-ai` `1.8.0`（更旧的宿主版本不在支持范围内）。宿主必须让插件能够解析 pi-ai；可选 peer 仅避免自动补装，运行时仍然必需。桌面界面安装不要求 PATH 上有 `dsh`
 - xAI 允许走 OAuth API 的 X Subscription 或原 SuperGrok / X Premium 账号
 - 能打开浏览器完成 device-code 授权
 
@@ -55,8 +57,8 @@ dsh plugin --profile web add dsh-grok-kit@0.2.13
 如果 PATH 中没有 `dsh`，可以使用固定宿主版本的 npx：
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
+npx @deepseek-ai/dsh@0.2.3-alpha.3 web
 ```
 
 如果这个 profile 已装过 GitHub 来源，先尝试显式请求 npm 最新版：
@@ -111,7 +113,7 @@ dsh plugin --profile web add .
 1. 打开桌面客户端；Web 用户运行 `dsh web`（或 `dsh --profile web`）
 2. 设置 → xAI Grok → 登录 Grok / X 订阅（已登录时为“重新登录”以切换账号）
 3. 在浏览器里批准
-4. 模型选择器里选 `xai-oauth` 下的主线 Grok 模型（如 `grok-4.6`；通常会自动选中偏好型号）
+4. 模型选择器里选 `xai-oauth` 下的主线 Grok 模型（如 `grok-4.7`；通常会自动选中偏好型号）
 
 登录成功后插件会请求 `GET /v1/models`，并缓存账号可见的模型 id。
 

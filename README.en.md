@@ -10,7 +10,7 @@
   <a href="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml"><img src="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/dsh-grok-kit"><img src="https://img.shields.io/npm/v/dsh-grok-kit.svg" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-4d6bfe.svg" alt="Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-4d6bfe" alt="DeepSeek Harness 0.2.0-rc.2">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.3-4d6bfe" alt="DeepSeek Harness 0.2.3-alpha.3">
   <img src="https://img.shields.io/badge/status-unofficial%20community%20plugin-7c84a8" alt="Unofficial community plugin">
 </p>
 
@@ -104,6 +104,8 @@ The settings UI in 0.2.10 has five tabs: Account, Models, Search, Media, and Net
 
 ## Install
 
+> This branch's Core `0.2.3-alpha.3` compatibility and video-management changes are not published to npm. The npm and upstream Git examples below install upstream releases, not these branch changes. Build a local checkout to use this branch; see [Development install](INSTALL.md#development-install).
+
 Desktop and Web have separate plugin installations and activation states. Choose the client you use; installing into the Web profile does not install the plugin into Desktop.
 
 ### Desktop app
@@ -136,13 +138,13 @@ dsh web
 If `dsh` is not on PATH, run the same CLI package through `npx` (pinned to the supported host version):
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
+npx @deepseek-ai/dsh@0.2.3-alpha.3 web
 ```
 
 If this profile previously used the GitHub source, first try `dsh plugin --profile web add dsh-grok-kit@latest`. If the source does not switch, remove the old package and add it again.
 
-**0.2.10** updates settings, per-session search integration, and dependency security without changing subscription entitlements. Quota request compatibility mode is off by default and affects quota reads only. Image generation, editing, and video remain off by default; first-time enablement requires risk confirmation, saving, and a restart. Host support remains DeepSeek Harness `0.2.0-rc.2` and `@earendil-works/pi-ai@0.87.1` (Node 22/24); the legacy 0.1 host line is unsupported. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
+**0.2.12** refreshes the settings UI, adds per-session search integration, and applies dependency security updates without changing subscription entitlements. Quota request compatibility mode is off by default and affects quota reads only. Image generation, editing, and video remain off by default; first-time enablement requires risk confirmation, saving, and a restart. This branch adapts to DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4` (the newest release of the rc and alpha lines) with host-provided `@earendil-works/pi-ai` `1.8.0`, and leaves older host versions unsupported, and moves video maintenance to the conversation's Generated videos tab. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
 
 For a reproducible Git install, the command below pins a reviewed commit. `github:MaRi23333/dsh-grok-kit` without a SHA follows `main` and is not a reproducible pin:
 
@@ -152,14 +154,14 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae
 
 The full SHA fixes the installed source; the npm form follows the stable `latest` release by default.
 
-Open **Settings → xAI Grok**, finish sign-in, then choose `xai-oauth / grok-4.6` or another mainline Grok model currently visible to the account. A model already saved in dsh settings still takes precedence.
+Open **Settings → xAI Grok**, finish sign-in, then choose `xai-oauth / grok-4.7` or another mainline Grok model currently visible to the account. A model already saved in dsh settings still takes precedence.
 
 See [INSTALL.md](INSTALL.md) for installation, migration, removal, and troubleshooting details.
 
 ## Models and tools
 
 - The picker shows only mainline Grok chat models; Imagine, video, embedding, build, and code variants are hidden
-- The default grok-4.6 descriptor uses high reasoning and requests `reasoning.encrypted_content` so encrypted reasoning context can be carried into later turns
+- The default grok-4.7 descriptor uses high reasoning and requests `reasoning.encrypted_content` so encrypted reasoning context can be carried into later turns
 - `grok_imagine` (text-to-image) and `grok_imagine_edit` (image-to-image, reusing the main OAuth session) are off by default and require risk confirmation in Settings to enable. Images are stored in the DSH attachment library and rendered directly in session image cards. Images can be downloaded from the card or exported with host file tools; direct disk writing via `save_path` is no longer supported for either tool
 - DSH's native `web_search` remains in the host tool list, but is removed from an xAI payload with backend search enabled to avoid duplicate tool names
 
@@ -176,7 +178,7 @@ The model list comes from the signed-in account's `GET /v1/models` response and 
 
 ### Video tasks (experimental)
 
-Provides image-to-video, durable task recovery, and account-scoped downloads via `grok_video_generate` / `grok_video_status` / `grok_video_resume`, all off by default. The "Media & tasks" settings page shows local capability observations and the task list. Enabling requires the risk confirmation and a DSH restart; generation consumes subscription usage, and stopping the wait only stops waiting — it does not cancel a submitted job. See the [video guide](VIDEO.md) for configuration and limitations.
+Provides image-to-video, durable task recovery, and account-scoped downloads via `grok_video_generate` / `grok_video_status` / `grok_video_resume`, all off by default. Settings → Media & tasks keeps the switches; the conversation's Generated videos tab provides playback, download, resume, and local task cleanup. Clearing tasks neither deletes attachments nor cancels upstream generation. Enabling requires the risk confirmation and a DSH restart; generation consumes subscription usage, and stopping the wait only stops waiting — it does not cancel a submitted job. See the [video guide](VIDEO.md) for configuration and limitations.
 
 ### Enabling media tools and understanding the risks
 
@@ -230,7 +232,7 @@ Network also offers **Quota request compatibility mode**, off by default. If sig
 
 ## Compatibility and limitations
 
-- Supported host matrix is frozen at: DeepSeek Harness `0.2.0-rc.2` + `@earendil-works/pi-ai@0.87.1` (Node 22/24). Compatibility with the legacy 0.1 host line is no longer claimed.
+- Supported host target: DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4` (the newest release of the rc and alpha lines), with host-provided `@earendil-works/pi-ai` `1.8.0`. pi-ai is host-provided: the plugin declares an optional peer instead of installing its own copy, and the host must make it resolvable by the plugin. The standalone CLI also requires this runtime dependency. “Optional” only prevents automatic peer installation; it does not make pi-ai optional at runtime. Older host versions, including the 0.1 line, are out of scope.
 - Some subscription tiers may allow browser sign-in but return HTTP 403 for chat or server-side search; this is an entitlement/service-policy result, not necessarily an expired token
 - HTTP 401 is retried once after serialized refresh; 403 is not treated as token expiry
 - Running this bundle alongside another bundle that registers the same xAI OAuth route is unsupported; follow the migration steps in [INSTALL.md](INSTALL.md) and remove the conflicting bundle first

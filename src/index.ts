@@ -1,7 +1,7 @@
 /**
  * xAI Grok kit for DeepSeek Harness: SuperGrok / X Premium OAuth, the
  * `xai-oauth` chat route, optional server-side web/X search fused into the
- * main grok-4.6 request (`backendSearch`; off by default — opt in via config
+ * main Grok chat request (`backendSearch`; off by default — opt in via config
  * or the settings page), optional nested `grok_web_search` / `x_search`,
  * `grok_imagine`, and a per-plugin outbound proxy setting.
  *
@@ -387,6 +387,10 @@ export function apply(ctx: Context, config: Config): void {
     resume: (taskId, signal) => {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
       return video.resume(taskId, signal)
+    },
+    clear: (scope) => {
+      if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
+      return video.clear(scope)
     },
   }))
   ctx.inject(['webServer'], webCtx => registerGrokVideoFileRoute(webCtx, {

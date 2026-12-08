@@ -10,7 +10,7 @@
   <a href="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml"><img src="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/dsh-grok-kit"><img src="https://img.shields.io/npm/v/dsh-grok-kit.svg" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-4d6bfe.svg" alt="Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.0--rc.2-4d6bfe" alt="DeepSeek Harness 0.2.0-rc.2">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.3-4d6bfe" alt="DeepSeek Harness 0.2.3-alpha.3">
   <img src="https://img.shields.io/badge/status-unofficial%20community%20plugin-7c84a8" alt="Unofficial community plugin">
 </p>
 
@@ -104,6 +104,8 @@
 
 ## 安装
 
+> 本分支的 Core `0.2.3-alpha.3` 适配和视频管理改动尚未发布到 npm。以下 npm 与上游 Git 示例安装的是上游发行版，不包含这些分支改动；使用本分支请从本地检出目录构建，参见 [开发安装](INSTALL.zh.md#开发安装)。
+
 桌面客户端和 Web 使用独立的插件安装与启用状态。请选择你实际使用的客户端；装到 Web profile 不会自动装到桌面端。
 
 ### 桌面客户端
@@ -136,13 +138,13 @@ dsh web
 如果 PATH 中没有 `dsh`，可以使用同一个 CLI 包（固定宿主版本）：
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
+npx @deepseek-ai/dsh@0.2.3-alpha.3 web
 ```
 
 如果这个 profile 以前安装的是 GitHub 来源，可先尝试 `dsh plugin --profile web add dsh-grok-kit@latest`；若来源没有切换，先移除旧包再重新添加。
 
-**0.2.10** 包含设置界面、会话搜索接入及依赖安全更新，不改变账号的订阅权限。配额请求兼容模式默认关闭，仅影响额度查询；图片、编辑和视频仍默认关闭，首次开启需确认风险、保存并重启。宿主支持仍为 DeepSeek Harness `0.2.0-rc.2` 与 `@earendil-works/pi-ai@0.87.1`（Node 22/24），不支持旧 0.1 宿主线。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+**0.2.12** 包含设置界面刷新、会话搜索接入及依赖安全更新，不改变账号的订阅权限。配额请求兼容模式默认关闭，仅影响额度查询；图片、编辑和视频仍默认关闭，首次开启需确认风险、保存并重启。本分支适配 DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4`（rc 与 alpha 两条线的最新版本）与宿主提供的 `@earendil-works/pi-ai` `1.8.0`，更旧的宿主版本不在支持范围内，并将视频维护清单移至对话页顶部「已生成的视频」标签。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 需要可复现的 Git 安装时，以下命令固定到审核提交；不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 跟随 `main`，不是可复现锚点：
 
@@ -152,14 +154,14 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae
 
 完整 SHA 会固定安装结果；npm 安装则默认跟随 `latest` 稳定版本。
 
-打开 **设置 → xAI Grok**，完成登录后选择 `xai-oauth / grok-4.6` 或账号当前可见的其他主线 Grok 模型。已经保存在 dsh 设置中的模型仍有更高优先级。
+打开 **设置 → xAI Grok**，完成登录后选择 `xai-oauth / grok-4.7` 或账号当前可见的其他主线 Grok 模型。已经保存在 dsh 设置中的模型仍有更高优先级。
 
 完整的安装、迁移、卸载和故障处理步骤见 [INSTALL.zh.md](INSTALL.zh.md)。
 
 ## 模型与工具
 
 - 模型选择器只展示主线 Grok 聊天模型；Imagine、video、embedding、build/code 变体会被隐藏
-- 默认 grok-4.6 描述符使用 high reasoning，并请求 `reasoning.encrypted_content`，以便后续回合带回加密推理上下文
+- 默认 grok-4.7 描述符使用 high reasoning，并请求 `reasoning.encrypted_content`，以便后续回合带回加密推理上下文
 - `grok_imagine`（文生图）与 `grok_imagine_edit`（图生图，复用主 OAuth session）默认关闭，需在设置页确认风险后开启。图片保存到 DSH 附件库并在会话图片卡片中直接渲染。可从卡片下载，或使用宿主文件工具导出；两工具的 `save_path` 参数均不再支持直接写盘
 - dsh 原生 `web_search` 仍保留在宿主工具列表中，但会从启用 backend search 的 xAI payload 中移除，避免工具重名
 
@@ -176,7 +178,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae
 
 ### 视频任务（实验性）
 
-提供单图生视频、持久任务恢复与账号隔离下载，对应 `grok_video_generate` / `grok_video_status` / `grok_video_resume`，默认关闭。设置页的「媒体与任务」页会显示本地能力状态和任务列表。开启需要确认风险并重启 DSH；生成会消耗订阅额度，“停止等待”只是不再等待，不会取消已提交的任务。用法、配置及限制见 [视频说明](VIDEO.zh.md)。
+提供单图生视频、持久任务恢复与账号隔离下载，对应 `grok_video_generate` / `grok_video_status` / `grok_video_resume`，默认关闭。设置页的「媒体与任务」页仅保留开关，对话页顶部「已生成的视频」标签提供播放、下载、恢复和本地任务清理。清理不删除附件，也不取消上游生成。开启需要确认风险并重启 DSH；生成会消耗订阅额度，“停止等待”只是不再等待，不会取消已提交的任务。用法、配置及限制见 [视频说明](VIDEO.zh.md)。
 
 ### 媒体工具的开启与风险
 
@@ -230,7 +232,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae
 
 ## 兼容性与限制
 
-- 当前支持矩阵冻结为：DeepSeek Harness `0.2.0-rc.2` + `@earendil-works/pi-ai@0.87.1`（Node 22/24）。不再宣称兼容旧 0.1 宿主线。
+- 当前支持目标为：DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4`（rc 与 alpha 两条线的最新版本），对应宿主提供的 `@earendil-works/pi-ai` `1.8.0`。pi-ai 由宿主提供，插件仅声明可选 peer，不单独安装副本；宿主必须让插件能够解析该包。独立 CLI 也需要此运行时依赖。“可选”仅用于避免包管理器自动补装，并非运行时可以缺省。更旧的宿主版本（含 0.1 线）不在支持范围内。
 - 某些订阅档位可能允许浏览器登录，却对聊天或服务端搜索返回 HTTP 403；这是账户资格/服务策略问题，不等同于 token 过期
 - HTTP 401 会在串行刷新后重试一次；403 不会按 token 过期处理
 - 不支持与另一个注册相同 xAI OAuth 路由的 bundle 同时安装；请先按 [INSTALL.zh.md](INSTALL.zh.md) 的迁移步骤移除冲突 bundle

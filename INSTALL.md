@@ -4,9 +4,11 @@
 
 Idempotent runbook for humans and automation agents.
 
+> Branch scope: the Core `0.2.3-alpha.3` compatibility and conversation video-management changes are not published to npm. The npm and upstream Git examples install upstream releases, which retain their own host requirements. For this branch, build a local checkout as described under Development install rather than cloning upstream.
+
 ## Prerequisites
 
-- The DeepSeek Harness desktop app, or the DSH CLI matching your Web host (frozen support for **0.2.0-rc.2** paired with `@earendil-works/pi-ai@0.87.1`, Node 22/24; the legacy 0.1 line is no longer supported). Desktop GUI installation does not require `dsh` on PATH
+- The DeepSeek Harness desktop app, or the DSH CLI matching your Web host, with Core **0.2.2-rc.5** or **0.2.3-alpha.4** (the newest release of the rc and alpha lines) and host-provided `@earendil-works/pi-ai` `1.8.0` (older host versions are unsupported). The host must expose pi-ai to the plugin: it is an optional peer to prevent automatic installation, but required at runtime. Desktop GUI installation does not require `dsh` on PATH
 - An X Subscription or legacy SuperGrok / X Premium account that xAI allows on the OAuth API
 - A browser you can use to approve the device-code login
 
@@ -55,8 +57,8 @@ dsh plugin --profile web add dsh-grok-kit@0.2.13
 If `dsh` is not on PATH, run via pinned `npx`:
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
+npx @deepseek-ai/dsh@0.2.3-alpha.3 web
 ```
 
 If this profile already has the GitHub source, explicitly request the latest npm release first:
@@ -111,7 +113,7 @@ Desktop and Web use the same settings-page sign-in flow:
 1. Open the desktop app, or start `dsh web` (or `dsh --profile web`) for Web
 2. Settings → xAI Grok → Sign in with Grok / X Subscription (or "Sign in again" to switch accounts when already signed in)
 3. Approve access in the browser
-4. Pick a mainline Grok model under `xai-oauth` in the model picker (for example `grok-4.6`; the preferred model is usually selected automatically)
+4. Pick a mainline Grok model under `xai-oauth` in the model picker (for example `grok-4.7`; the preferred model is usually selected automatically)
 
 After a successful login the plugin calls `GET /v1/models` and caches the account-visible ids.
 

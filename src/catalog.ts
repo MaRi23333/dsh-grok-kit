@@ -26,11 +26,13 @@ const COMPOSER_ALLOWLIST = new Set([
   'grok-4.3',
   'grok-4.5',
   'grok-4.6',
+  'grok-4.7',
 ])
 
 /**
- * Hand-written grok-4.6 descriptor. pi-ai's installed xai.json does not ship
- * this id; live listings inherit from grok-4.5 unless this entry is first.
+ * Hand-written grok-4.6 descriptor kept as the authoring template for
+ * mainline ids: live ids that pi-ai's installed xai.json does not ship yet
+ * inherit these xhigh / 500k settings unless an exact entry exists.
  * `asHarnessModels` rewrites `provider` to the harness route.
  */
 export const GROK_46_MODEL: Model<'openai-responses'> = {

@@ -54,7 +54,11 @@ describe('mergeLiveCatalog', () => {
     expect(extra?.api).toBe('openai-responses')
     expect(extra?.name).toBe('Grok 4.6')
     expect(extra?.thinkingLevelMap?.xhigh).toBe('xhigh')
-    expect(known?.thinkingLevelMap?.xhigh).toBeNull()
+    // An exact pi-ai entry keeps whatever thinking levels that release declares.
+    // grok-4.5 gained xhigh in pi-ai 1.8.0, so read the installed catalog
+    // instead of pinning an upstream fact that changes between releases.
+    const declared = piCatalog.find(entry => entry.id === 'grok-4.5')?.thinkingLevelMap?.xhigh
+    expect(known?.thinkingLevelMap?.xhigh).toBe(declared ?? null)
   })
 
   it('drops Imagine and video ids from live listings', () => {
@@ -89,9 +93,13 @@ describe('materializeLiveModel', () => {
     expect(model.id).toBe('grok-4.5')
   })
 
-  it('does not give grok-4.5 variants xhigh', () => {
+  it('does not give grok-4.5 variants more than pi-ai declares', () => {
     const model = materializeLiveModel('grok-4.5-foo', catalog)
-    expect(model.thinkingLevelMap?.xhigh ?? null).toBeNull()
+    // A variant inherits its 4.5 template verbatim and must never invent a
+    // level the installed pi-ai does not declare for grok-4.5 — that release
+    // started shipping xhigh, so compare against the catalog, not a constant.
+    const declared = piCatalog.find(entry => entry.id === 'grok-4.5')?.thinkingLevelMap?.xhigh
+    expect(model.thinkingLevelMap?.xhigh ?? null).toBe(declared ?? null)
     expect(model.api).toBe('openai-responses')
   })
 
@@ -123,7 +131,8 @@ describe('isComposerChatModel', () => {
 })
 
 describe('preferredXaiOAuthModelFrom', () => {
-  it('prefers grok-4.6 over grok-4.5', () => {
-    expect(preferredXaiOAuthModelFrom([{ id: 'grok-4.5' }, { id: 'grok-4.6' }])).toBe('grok-4.6')
+  it('prefers grok-4.7 over earlier mainline versions', () => {
+    expect(preferredXaiOAuthModelFrom([{ id: 'grok-4.5' }, { id: 'grok-4.6' }, { id: 'grok-4.7' }])).toBe('grok-4.7')
+    expect(preferredXaiOAuthModelFrom([{ id: 'grok-4.5' }, { id: 'grok-4.6' }])).toBe('grok-4.5')
   })
 })

@@ -3,8 +3,8 @@ import { xaiProvider } from '@earendil-works/pi-ai/providers/xai'
 import { preferredXaiOAuthModel } from '../src/adapter.ts'
 
 describe('preferredXaiOAuthModel', () => {
-  it('prefers grok-4.6 when the catalog ships it, otherwise grok-4.5', () => {
-    expect(preferredXaiOAuthModel()).toBe('grok-4.6')
+  it('prefers grok-4.7 when the catalog ships it, otherwise the fallback', () => {
+    expect(preferredXaiOAuthModel()).toBe('grok-4.7')
   })
 
   it('exposes the xAI catalog on the pi-ai provider, not the harness route id', () => {
