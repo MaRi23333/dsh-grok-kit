@@ -1010,8 +1010,14 @@ describe('clear', () => {
     const list = await harness.manager.list()
     expect(list.map(task => task.taskId).sort()).toEqual([uuid(2), uuid(3)])
     const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string; state: string }> }
-    expect(doc.tasks.filter(task => task.identity === 'acc-a').map(task => task.state).sort()).toEqual(['failed', 'pending'])
+    // Finished rows are archived in place, not deleted: the immutable MP4
+    // attachment stays reachable for existing session cards.
+    const mine = doc.tasks.filter(task => task.identity === 'acc-a')
+    expect(mine.map(task => task.state).sort()).toEqual(['done', 'failed', 'pending'])
+    expect(mine.find(task => task.state === 'done')).toMatchObject({ archived: true })
     expect(doc.tasks.some(task => task.identity === 'acc-b' && task.state === 'done')).toBe(true)
+    // A second clear does not re-count already archived rows.
+    expect(await harness.manager.clear('done')).toBe(0)
   })
 
   it('clears every task of the current identity when scope is all', async () => {
@@ -1042,5 +1048,106 @@ describe('clear', () => {
   it('fails closed without a stable identity', async () => {
     const harness = makeHarness({ storePath: await newStorePath(), identity: async () => undefined })
     await expect(harness.manager.clear('done')).rejects.toThrow(/identity/)
+  })
+
+  it('keeps archived finished tasks downloadable through listForDownload with the attachment mapping', async () => {
+    const storePath = await newStorePath()
+    const attachment = { attachmentId: `sha256:${'c'.repeat(64)}`, name: 'grok-video-12345678.mp4', bytes: MP4.byteLength }
+    await writeFile(storePath, `${JSON.stringify({
+      version: 1,
+      tasks: [{
+        taskId: uuid(1), identity: 'acc-a', state: 'done', model: 'grok-imagine-video-1.5',
+        createdAt: ISO, updatedAt: ISO, prompt: 'animate', attachment,
+      }],
+    }, null, 2)}\n`)
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    await harness.manager.clear('done')
+    // Hidden from the maintenance panel...
+    expect(await harness.manager.list()).toEqual([])
+    // ...but the file route's listing still resolves the retained attachment.
+    const downloadable = await harness.manager.listForDownload()
+    expect(downloadable).toHaveLength(1)
+    expect(downloadable[0]).toMatchObject({ taskId: uuid(1), state: 'done', attachment })
+    expect('archived' in downloadable[0]).toBe(false)
+  })
+
+  it('binds clear to the captured identity and never mutates the new account after an OAuth switch', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-b', id: 9, state: 'pending' },
+    ])
+    let current = 'acc-a'
+    const harness = makeHarness({ storePath, identity: async () => current })
+    // The route captured acc-a; OAuth switches to acc-b before the manager
+    // acquires the lock, so the lock-time check must abort the mutation.
+    current = 'acc-b'
+    await expect(harness.manager.clear('all', 'acc-a')).rejects.toThrow(/identity changed/)
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string }> }
+    expect(doc.tasks.map(task => task.identity).sort()).toEqual(['acc-a', 'acc-b'])
+    // The same captured identity still works when the account is unchanged.
+    current = 'acc-a'
+    expect(await harness.manager.clear('all', 'acc-a')).toBe(1)
+    const after = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string }> }
+    expect(after.tasks.map(task => task.identity)).toEqual(['acc-b'])
+  })
+
+  it('suppresses late in-flight writes after clear(all) without cancelling the upstream work', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    expect(submitted.state).toBe('pending')
+
+    let resolvePoll!: (response: Response) => void
+    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return new Response(MP4, { status: 200 })
+    })
+
+    // A status poll is already waiting on the upstream when the user clears all.
+    const inFlight = harness.manager.status(submitted.taskId)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+
+    // The delayed pending response lands: its persistRecord must be dropped
+    // instead of resurrecting the cleared row (the upstream call was not aborted).
+    resolvePoll(json({ status: 'pending' }))
+    const late = await inFlight
+    expect(late.taskId).toBe(submitted.taskId)
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+
+    // A restarted manager cannot find or resume the cleared task either.
+    const restarted = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect(await restarted.manager.list()).toEqual([])
+    await expect(restarted.manager.status(submitted.taskId)).rejects.toThrow(/unknown video task/)
+  })
+
+  it('drops the interrupted cleanup write when a cancelled poll lands after clear(all)', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+
+    let resolvePoll!: (response: Response) => void
+    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return new Response(MP4, { status: 200 })
+    })
+
+    const controller = new AbortController()
+    const inFlight = harness.manager.status(submitted.taskId, controller.signal)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+    controller.abort(new Error('client disconnected'))
+    resolvePoll(json({ status: 'pending' }))
+    await expect(inFlight).rejects.toThrow(/client disconnected/)
+
+    // markInterruptedQuietly's persistRecord was suppressed: no resurrected row.
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
   })
 })

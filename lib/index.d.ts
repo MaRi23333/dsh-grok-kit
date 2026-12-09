@@ -733,6 +733,14 @@ declare class VideoTaskManager {
   private readonly maxVideoBytes;
   private readonly disposeController;
   private readonly polls;
+  /**
+   * Tasks removed by `clear('all')` in this process: a poll/resume already
+   * waiting on the upstream must not resurrect a cleared row when it lands.
+   * Only local writes are suppressed — the remote generation is never cancelled.
+   * Restart empties it, which is safe because in-memory polls die with the
+   * process and a manual resume of a deleted row fails as an unknown task.
+   */
+  private readonly clearedTasks;
   private disposed;
   constructor(options: VideoTaskManagerOptions);
   /** Submit one image-to-video task. POSTs exactly once; never re-POSTs an unknown outcome. */
@@ -749,14 +757,30 @@ declare class VideoTaskManager {
   /** Local-only listing: reads the store, never the network. */
   list(): Promise<VideoTaskResult[]>;
   /**
+   * Listing for the file-download route only: it also returns rows archived by
+   * `clear('done')`, because their immutable MP4 attachments are still
+   * referenced by existing session cards. It stays identity-partitioned and
+   * re-checked like {@link list}, and must never back the visible panel.
+   */
+  listForDownload(): Promise<VideoTaskResult[]>;
+  /**
    * Remove finished tasks (`scope: 'done'`) or every task of the signed-in
    * identity (`scope: 'all'`) from the local store. Only this account's
    * records are touched; the remote upstream is never contacted, and the
    * retention/cancel semantics of in-flight tasks are unchanged — clearing
-   * `all` does not cancel a running generation or stop its billing. Returns
-   * the number of records removed. Fails closed without a stable identity.
+   * `all` does not cancel a running generation or stop its billing.
+   *
+   * `done` archives the rows (panel-hidden but still downloadable); `all`
+   * deletes them and suppresses later writes from in-flight operations.
+   * Returns the number of records hidden or removed. Fails closed without a
+   * stable identity.
+   *
+   * @param expectedIdentity identity captured by the route before the call;
+   *   re-verified under the file lock before any mutation so an OAuth switch
+   *   mid-request can never delete the new account's records. Legacy callers
+   *   may omit it, in which case the identity is resolved here (fail closed).
    */
-  clear(scope: 'done' | 'all'): Promise<number>;
+  clear(scope: 'done' | 'all', expectedIdentity?: string): Promise<number>;
   /**
    * Cancel local operations only. The remote generation is NOT cancelled and
    * may still complete and bill the account; persisted tasks stay for restart.
@@ -780,6 +804,9 @@ declare class VideoTaskManager {
   private downloadCompleted;
   /** Best-effort interrupted mark used on cancellation paths (an identity switch just drops it). */
   private markInterruptedQuietly;
+  private clearedKey;
+  /** Remember a removed task so late in-flight writes cannot bring it back. */
+  private rememberCleared;
 }
 interface GrokVideoToolOptions {
   manager: VideoTaskManager;
@@ -861,8 +888,11 @@ interface GrokCapabilityRouteOptions {
    * Removes finished (`scope: 'done'`) or all (`scope: 'all'`) tasks of the
    * signed-in identity from the local store; never contacts the upstream and
    * never touches another account's records. Returns the count removed.
+   * The route-captured identity is passed through and re-verified under the
+   * manager's file lock before any mutation, so an OAuth switch mid-request
+   * cannot delete the newly active account's records.
    */
-  clear: (scope: 'done' | 'all') => Promise<number>;
+  clear: (scope: 'done' | 'all', identity: string | undefined) => Promise<number>;
 }
 declare function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabilityRouteOptions): void;
 /** Opt-in video defaults shared by host configuration and settings presentation. */

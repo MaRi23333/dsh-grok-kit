@@ -24,8 +24,11 @@ export interface GrokCapabilityRouteOptions {
    * Removes finished (`scope: 'done'`) or all (`scope: 'all'`) tasks of the
    * signed-in identity from the local store; never contacts the upstream and
    * never touches another account's records. Returns the count removed.
+   * The route-captured identity is passed through and re-verified under the
+   * manager's file lock before any mutation, so an OAuth switch mid-request
+   * cannot delete the newly active account's records.
    */
-  clear: (scope: 'done' | 'all') => Promise<number>
+  clear: (scope: 'done' | 'all', identity: string | undefined) => Promise<number>
 }
 
 function trustedRequest(req: IncomingMessage): boolean {
@@ -169,7 +172,7 @@ export function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabili
           // Re-check like resume: config may have changed while the async
           // identity read was in flight.
           if (!videoEnabled()) return json(res, 409, { error: 'video is disabled by the plugin configuration' })
-          const removed = await options.clear(parsed.scope)
+          const removed = await options.clear(parsed.scope, identity)
           if (!await unchanged(identity)) return json(res, 403, { error: 'account changed' })
           json(res, 200, { removed })
         }),

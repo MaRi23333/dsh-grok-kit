@@ -388,15 +388,17 @@ export function apply(ctx: Context, config: Config): void {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
       return video.resume(taskId, signal)
     },
-    clear: (scope) => {
+    clear: (scope, identity) => {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
-      return video.clear(scope)
+      return video.clear(scope, identity)
     },
   }))
   ctx.inject(['webServer'], webCtx => registerGrokVideoFileRoute(webCtx, {
     enabled: () => mediaEnabled('videoTool'),
     identity: currentIdentity,
-    tasks: () => video?.list() ?? Promise.resolve([]),
+    // Include rows archived by clear('done'): session cards still download
+    // their immutable attachments through this route.
+    tasks: () => video?.listForDownload() ?? Promise.resolve([]),
     resolveAttachments: () => ctx.get('attachments'),
     maxBytes: validVideoMaxBytes(effectiveConfig.videoMaxBytes) ? effectiveConfig.videoMaxBytes : DEFAULT_VIDEO_MAX_BYTES,
   }))

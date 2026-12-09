@@ -84,7 +84,7 @@ function setup(overrides: Partial<GrokCapabilityRouteOptions> = {}, videoEnabled
   const tracker = new CapabilityTracker()
   const tasks = vi.fn(async () => [TASK])
   const resume = vi.fn(async (_taskId: string, _signal?: AbortSignal) => TASK)
-  const clear = vi.fn(async (_scope: 'done' | 'all') => 1)
+  const clear = vi.fn(async (_scope: 'done' | 'all', _identity: string | undefined) => 1)
   const authenticated = vi.fn(async () => true)
   const { ctx, handlers, disposers } = mockCtx()
   registerGrokCapabilityRoutes(ctx, { tracker, videoEnabled, authenticated, tasks, resume, clear, ...overrides })
@@ -423,7 +423,7 @@ describe('POST /video/tasks/clear', () => {
     )
     expect(status).toBe(200)
     expect(body).toEqual({ removed: 1 })
-    expect(clear).toHaveBeenCalledWith('done')
+    expect(clear).toHaveBeenCalledWith('done', undefined)
   })
 
   it('clears every task when scope is all', async () => {
@@ -434,7 +434,7 @@ describe('POST /video/tasks/clear', () => {
       new MockResponse(),
     )
     expect(status).toBe(200)
-    expect(clear).toHaveBeenCalledWith('all')
+    expect(clear).toHaveBeenCalledWith('all', undefined)
   })
 
   it('rejects an unknown scope with 400 and never clears', async () => {
@@ -479,5 +479,35 @@ describe('POST /video/tasks/clear', () => {
     )
     expect(status).toBe(403)
     expect(clear).not.toHaveBeenCalled()
+  })
+
+  it('passes the route-captured identity into the clear operation', async () => {
+    const { handlers, clear } = setup({ identity: async () => 'account-a' })
+    const { status } = await call(
+      handlers.get(GROK_VIDEO_CLEAR_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'all' }) }),
+      new MockResponse(),
+    )
+    expect(status).toBe(200)
+    expect(clear).toHaveBeenCalledWith('all', 'account-a')
+  })
+
+  it('still answers 403 when the account switches while the clear is in flight', async () => {
+    let identity = 'account-a'
+    const { handlers } = setup({
+      identity: async () => identity,
+      // Simulate the OAuth switch happening while the manager works.
+      clear: vi.fn(async () => {
+        identity = 'account-b'
+        return 1
+      }),
+    })
+    const { status, body } = await call(
+      handlers.get(GROK_VIDEO_CLEAR_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'all' }) }),
+      new MockResponse(),
+    )
+    expect(status).toBe(403)
+    expect(body).toEqual({ error: 'account changed' })
   })
 })

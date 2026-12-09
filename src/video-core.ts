@@ -68,6 +68,8 @@ export const VIDEO_DOWNLOAD_TIMEOUT_MS = 300_000
 const MAX_STORE_BYTES = 2 * 1024 * 1024
 /** Retention: the newest tasks survive, older records are pruned on write. */
 const MAX_STORE_TASKS = 50
+/** Bound the in-memory set of cleared task keys; oldest entries expire first. */
+const MAX_CLEARED_TASK_KEYS = 1_000
 /** Bounded JSON body read for submission/status responses. */
 const MAX_JSON_RESPONSE_BYTES = 256 * 1024
 const MAX_PROMPT_CHARS = 4000
@@ -99,6 +101,11 @@ export interface VideoTaskResult {
 interface VideoTaskRecord extends VideoTaskResult {
   identity: string
   requestId?: string
+  /**
+   * Hidden from the panel by `clear('done')`. The immutable attachment is kept
+   * and session cards still download it, so the mapping is archived, not deleted.
+   */
+  archived?: boolean
 }
 
 export interface VideoCapabilityEvent {
@@ -189,6 +196,7 @@ function sanitizeRecord(value: unknown): VideoTaskRecord | undefined {
   }
   const error = boundedString(value.error, MAX_ERROR_CHARS)
   if (error !== undefined) record.error = error
+  if (value.archived === true) record.archived = true
   return record
 }
 
@@ -445,6 +453,14 @@ export class VideoTaskManager {
     waiters: number
     settled: boolean
   }>()
+  /**
+   * Tasks removed by `clear('all')` in this process: a poll/resume already
+   * waiting on the upstream must not resurrect a cleared row when it lands.
+   * Only local writes are suppressed — the remote generation is never cancelled.
+   * Restart empties it, which is safe because in-memory polls die with the
+   * process and a manual resume of a deleted row fails as an unknown task.
+   */
+  private readonly clearedTasks = new Set<string>()
   private disposed = false
 
   constructor(options: VideoTaskManagerOptions) {
@@ -675,8 +691,24 @@ export class VideoTaskManager {
     // surface another account's panel.
     await this.assertIdentity(identity)
     return mine
+      .filter(record => record.archived !== true)
       .map(toResult)
       .sort((a, b) => (a.createdAt === b.createdAt ? a.taskId.localeCompare(b.taskId) : b.createdAt.localeCompare(a.createdAt)))
+  }
+
+  /**
+   * Listing for the file-download route only: it also returns rows archived by
+   * `clear('done')`, because their immutable MP4 attachments are still
+   * referenced by existing session cards. It stays identity-partitioned and
+   * re-checked like {@link list}, and must never back the visible panel.
+   */
+  async listForDownload(): Promise<VideoTaskResult[]> {
+    this.assertNotDisposed()
+    const identity = await this.optionalIdentity()
+    if (identity === undefined) return []
+    const mine = await this.readRecordsFor(identity)
+    await this.assertIdentity(identity)
+    return mine.map(toResult)
   }
 
   /**
@@ -684,22 +716,59 @@ export class VideoTaskManager {
    * identity (`scope: 'all'`) from the local store. Only this account's
    * records are touched; the remote upstream is never contacted, and the
    * retention/cancel semantics of in-flight tasks are unchanged — clearing
-   * `all` does not cancel a running generation or stop its billing. Returns
-   * the number of records removed. Fails closed without a stable identity.
+   * `all` does not cancel a running generation or stop its billing.
+   *
+   * `done` archives the rows (panel-hidden but still downloadable); `all`
+   * deletes them and suppresses later writes from in-flight operations.
+   * Returns the number of records hidden or removed. Fails closed without a
+   * stable identity.
+   *
+   * @param expectedIdentity identity captured by the route before the call;
+   *   re-verified under the file lock before any mutation so an OAuth switch
+   *   mid-request can never delete the new account's records. Legacy callers
+   *   may omit it, in which case the identity is resolved here (fail closed).
    */
-  async clear(scope: 'done' | 'all'): Promise<number> {
+  async clear(scope: 'done' | 'all', expectedIdentity?: string): Promise<number> {
     this.assertNotDisposed()
-    const identity = await this.requireIdentity()
+    const identity = expectedIdentity ?? await this.requireIdentity()
     const file = await this.storeFileFor(identity)
     // withFileLock needs its parent directory to exist before the lock lands.
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     return withFileLock(file, async () => {
+      // Verify the captured identity under the lock BEFORE touching anything:
+      // if OAuth moved to another account while the request was in flight,
+      // abort wholesale rather than deleting that account's rows.
+      await this.assertIdentity(identity)
       const all = await this.readAllRecords(file)
       const others = all.filter(candidate => candidate.identity !== identity)
       const mine = all.filter(candidate => candidate.identity === identity)
-      const kept = scope === 'all' ? [] : mine.filter(candidate => candidate.state !== 'done')
-      const removed = mine.length - kept.length
-      const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: [...others, ...kept] }, null, 2)}\n`
+      if (scope === 'done') {
+        // Attachments are immutable and session cards keep referencing them:
+        // hide finished rows from the panel via an archive flag instead of
+        // deleting the task-to-attachment mapping. updatedAt is intentionally
+        // left untouched so archived rows expire first under retention.
+        const archiving = new Set(
+          mine
+            .filter(candidate => candidate.state === 'done' && candidate.archived !== true)
+            .map(candidate => candidate.taskId),
+        )
+        if (archiving.size === 0) return 0
+        const kept = mine.map(candidate =>
+          archiving.has(candidate.taskId) ? { ...candidate, archived: true } : candidate)
+        const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: [...others, ...kept] }, null, 2)}\n`
+        if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
+          throw new Error(`video task store would exceed the ${String(MAX_STORE_BYTES)}-byte limit`)
+        }
+        await writeFileAtomic(file, serialized, {
+          mode: 0o600,
+          dirMode: 0o700,
+        })
+        return archiving.size
+      }
+      // scope === 'all': remember every removed row so a poll/resume already
+      // waiting upstream cannot persist it back when its response lands.
+      for (const candidate of mine) this.rememberCleared(identity, candidate.taskId)
+      const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: others }, null, 2)}\n`
       if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
         throw new Error(`video task store would exceed the ${String(MAX_STORE_BYTES)}-byte limit`)
       }
@@ -707,7 +776,7 @@ export class VideoTaskManager {
         mode: 0o600,
         dirMode: 0o700,
       })
-      return removed
+      return mine.length
     }, { waitMs: 10_000 })
   }
 
@@ -807,6 +876,11 @@ export class VideoTaskManager {
 
   /** Read-modify-write under the cross-process lock, with identity partitioning and retention. */
   private async persistRecord(identity: string, record: VideoTaskRecord): Promise<void> {
+    // The user removed this task while an upstream poll/download was in flight.
+    // Drop the late write instead of resurrecting the row; the remote
+    // generation itself is not cancelled (its billing semantics are unchanged).
+    // Fresh submissions carry new UUIDs and can never match a remembered key.
+    if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) return
     const file = await this.storeFileFor(identity)
     // withFileLock needs its parent directory to exist before the lock lands.
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
@@ -1083,6 +1157,24 @@ export class VideoTaskManager {
       })
     } catch {
       // Cancellation paths must not mask the caller's abort reason.
+    }
+  }
+
+  private clearedKey(identity: string, taskId: string): string {
+    return `${identity}:${taskId}`
+  }
+
+  /** Remember a removed task so late in-flight writes cannot bring it back. */
+  private rememberCleared(identity: string, taskId: string): void {
+    const key = this.clearedKey(identity, taskId)
+    if (this.clearedTasks.has(key)) return
+    this.clearedTasks.add(key)
+    // Set iteration is insertion-ordered: forget the oldest entries first.
+    // In the worst case this only relaxes back to the pre-fix resurrection race.
+    while (this.clearedTasks.size > MAX_CLEARED_TASK_KEYS) {
+      const oldest = this.clearedTasks.keys().next().value
+      if (oldest === undefined) break
+      this.clearedTasks.delete(oldest)
     }
   }
 }
