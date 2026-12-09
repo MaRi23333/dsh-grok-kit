@@ -83,6 +83,18 @@ export type VideoTaskState = 'pending' | 'downloading' | 'done' | 'failed' | 'in
 
 const VIDEO_TASK_STATES: readonly VideoTaskState[] = ['pending', 'downloading', 'done', 'failed', 'interrupted', 'submission-unknown']
 
+/**
+ * Thrown when the stable OAuth identity changes during an operation.
+ * Web routes classify it as HTTP 403 instead of a generic 500; task code
+ * only relies on it being an Error carrying the stable identity message.
+ */
+export class VideoIdentityConflictError extends Error {
+  constructor(message = 'video task identity changed during the operation; aborted to keep accounts isolated') {
+    super(message)
+    this.name = 'VideoIdentityConflictError'
+  }
+}
+
 /** Safe-to-JSON task summary: no tokens, no remote URLs, no request ids. */
 export interface VideoTaskResult {
   taskId: string
@@ -457,6 +469,11 @@ export class VideoTaskManager {
    * Tasks removed by `clear('all')` in this process: a poll/resume already
    * waiting on the upstream must not resurrect a cleared row when it lands.
    * Only local writes are suppressed — the remote generation is never cancelled.
+   * This is an in-process guard, not a cross-process tombstone: production
+   * assembles one manager per process with per-identity store files, and a
+   * restarted process has no in-memory polls whose late writes could land.
+   * Brand-new submissions get fresh UUIDs, so a clear that runs before their
+   * placeholder row is filed simply has nothing to remember for them.
    * Restart empties it, which is safe because in-memory polls die with the
    * process and a manual resume of a deleted row fails as an unknown task.
    */
@@ -765,9 +782,6 @@ export class VideoTaskManager {
         })
         return archiving.size
       }
-      // scope === 'all': remember every removed row so a poll/resume already
-      // waiting upstream cannot persist it back when its response lands.
-      for (const candidate of mine) this.rememberCleared(identity, candidate.taskId)
       const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: others }, null, 2)}\n`
       if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
         throw new Error(`video task store would exceed the ${String(MAX_STORE_BYTES)}-byte limit`)
@@ -776,6 +790,11 @@ export class VideoTaskManager {
         mode: 0o600,
         dirMode: 0o700,
       })
+      // Remember removed rows only AFTER the delete is durable: a failed write
+      // must not silently suppress the still-present task's later updates.
+      // A poll/resume already waiting upstream then cannot persist the row
+      // back when its response lands.
+      for (const candidate of mine) this.rememberCleared(identity, candidate.taskId)
       return mine.length
     }, { waitMs: 10_000 })
   }
@@ -815,7 +834,7 @@ export class VideoTaskManager {
   private async assertIdentity(expected: string): Promise<void> {
     const current = await this.requireIdentity()
     if (current !== expected) {
-      throw new Error('video task identity changed during the operation; aborted to keep accounts isolated')
+      throw new VideoIdentityConflictError()
     }
   }
 
@@ -1081,6 +1100,20 @@ export class VideoTaskManager {
       await this.assertIdentity(identity)
       await this.persistRecord(identity, updated)
       return toResult(updated)
+    }
+    // clear('all') may have removed this task while the poll was on the wire.
+    // Do not fetch or store the finished MP4 in that case: the row is gone, so
+    // any saved blob would be an orphan no card or route can reach. The check
+    // sits right before the byte moves so a clear landing during the fetch is
+    // still caught. Nothing is persisted (the write guard would drop it anyway)
+    // and the upstream generation is not cancelled — billing is unchanged.
+    if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) {
+      return toResult({
+        ...downloading,
+        state: 'interrupted',
+        updatedAt: new Date().toISOString(),
+        error: 'task was cleared locally before the finished video was saved; the remote generation was not cancelled',
+      })
     }
 
     // The caller's signal rides along so a dropped client cancels the download

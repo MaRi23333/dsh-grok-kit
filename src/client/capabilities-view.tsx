@@ -23,8 +23,10 @@
  *     the account page's own `QuotaView` owns the quota reading;
  *   - loading and error states are real, and every fetch is aborted when the
  *     component unmounts;
- *   - clearing removes only this account's local records; the host attachment
- *     store is immutable and its files are never deleted here;
+   *   - clearing touches only this account's local records: Clear finished
+   *     archives rows (hidden here, still downloadable via retained cards) and
+   *     Clear all deletes them; the host attachment store is immutable and its
+   *     files are never deleted here;
  *   - signed-out viewers receive the shape with all features `unverified`
  *     (the host clears its records on sign-out). A panel is remounted on every
  *     account change, which aborts its in-flight requests, revokes any blob

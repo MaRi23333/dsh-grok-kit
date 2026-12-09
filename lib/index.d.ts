@@ -737,6 +737,11 @@ declare class VideoTaskManager {
    * Tasks removed by `clear('all')` in this process: a poll/resume already
    * waiting on the upstream must not resurrect a cleared row when it lands.
    * Only local writes are suppressed — the remote generation is never cancelled.
+   * This is an in-process guard, not a cross-process tombstone: production
+   * assembles one manager per process with per-identity store files, and a
+   * restarted process has no in-memory polls whose late writes could land.
+   * Brand-new submissions get fresh UUIDs, so a clear that runs before their
+   * placeholder row is filed simply has nothing to remember for them.
    * Restart empties it, which is safe because in-memory polls die with the
    * process and a manual resume of a deleted row fails as an unknown task.
    */
@@ -888,6 +893,8 @@ interface GrokCapabilityRouteOptions {
    * Removes finished (`scope: 'done'`) or all (`scope: 'all'`) tasks of the
    * signed-in identity from the local store; never contacts the upstream and
    * never touches another account's records. Returns the count removed.
+   * For `done` the rows are archived (hidden, still downloadable), so the
+   * returned count means "hidden or removed" depending on the scope.
    * The route-captured identity is passed through and re-verified under the
    * manager's file lock before any mutation, so an OAuth switch mid-request
    * cannot delete the newly active account's records.

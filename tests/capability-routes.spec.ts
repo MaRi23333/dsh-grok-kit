@@ -19,6 +19,7 @@ import {
   registerGrokCapabilityRoutes,
   type GrokCapabilityRouteOptions,
 } from '../src/capability-routes.ts'
+import { VideoIdentityConflictError } from '../src/video-core.ts'
 
 const UUID = '123e4567-e89b-42d3-a456-426614174000'
 const HOST = '127.0.0.1:3080'
@@ -509,5 +510,24 @@ describe('POST /video/tasks/clear', () => {
     )
     expect(status).toBe(403)
     expect(body).toEqual({ error: 'account changed' })
+  })
+
+  it('maps a manager-side identity conflict to 403 instead of a generic 500', async () => {
+    // End-to-end classification of the manager's lock-time identity check:
+    // the mutation never happened, so the client sees a retryable conflict.
+    const { handlers } = setup({
+      identity: async () => 'account-a',
+      clear: vi.fn(async () => {
+        throw new VideoIdentityConflictError()
+      }),
+    })
+    const { status, body } = await call(
+      handlers.get(GROK_VIDEO_CLEAR_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'all' }) }),
+      new MockResponse(),
+    )
+    expect(status).toBe(403)
+    expect(body).toEqual({ error: 'video task request failed' })
+    expect(JSON.stringify(body)).not.toMatch(/identity|path|token/)
   })
 })

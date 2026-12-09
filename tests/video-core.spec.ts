@@ -1125,28 +1125,69 @@ describe('clear', () => {
     await expect(restarted.manager.status(submitted.taskId)).rejects.toThrow(/unknown video task/)
   })
 
-  it('drops the interrupted cleanup write when a cancelled poll lands after clear(all)', async () => {
+  it('drops the markInterruptedQuietly cleanup write when a rejected poll lands after clear(all)', async () => {
     const storePath = await newStorePath()
     const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
     const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
 
-    let resolvePoll!: (response: Response) => void
-    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    let rejectPoll!: (error: Error) => void
+    const pollOnce = vi.fn(() => new Promise<Response>((_resolve, reject) => { rejectPoll = reject }))
     harness.fetchMock.mockImplementation(async (input: unknown) => {
       const url = String(input)
       if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
       return new Response(MP4, { status: 200 })
     })
 
+    // Prove the cancellation branch (not the regular pending write-back) runs.
+    const interruptedSpy = vi.spyOn(
+      harness.manager as unknown as {
+        markInterruptedQuietly: (...args: unknown[]) => Promise<void>
+      },
+      'markInterruptedQuietly',
+    )
     const controller = new AbortController()
     const inFlight = harness.manager.status(submitted.taskId, controller.signal)
     await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
     expect(await harness.manager.clear('all')).toBe(1)
     controller.abort(new Error('client disconnected'))
-    resolvePoll(json({ status: 'pending' }))
+    // A rejected poll plus an aborted waiter is what triggers the
+    // markInterruptedQuietly cancellation path inside runStatus.
+    rejectPoll(new Error('network reset'))
     await expect(inFlight).rejects.toThrow(/client disconnected/)
+    expect(interruptedSpy).toHaveBeenCalledTimes(1)
 
-    // markInterruptedQuietly's persistRecord was suppressed: no resurrected row.
+    // Its persistRecord was suppressed by the cleared-task guard: no resurrected row.
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+  })
+
+  it('never fetches or orphans the finished MP4 when clear(all) lands before the download', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+
+    let resolvePoll!: (response: Response) => void
+    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    const downloadOnce = vi.fn(async () => new Response(MP4, { status: 200 }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return downloadOnce()
+    })
+
+    // The poll is on the wire when the user clears all; the done response
+    // (with an allowlisted download URL) only arrives afterwards.
+    const inFlight = harness.manager.status(submitted.taskId)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+    resolvePoll(json({ status: 'done', video: { url: 'https://vidgen.x.ai/xai-vidgen-bucket/v.mp4' } }))
+
+    const late = await inFlight
+    expect(late.state).toBe('interrupted')
+    expect(late.attachment).toBeUndefined()
+    // No token-free fetch and no attachment write: no orphan blob can exist.
+    expect(downloadOnce).not.toHaveBeenCalled()
+    expect(harness.saveFileStream).not.toHaveBeenCalled()
     const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
     expect(doc.tasks).toEqual([])
   })

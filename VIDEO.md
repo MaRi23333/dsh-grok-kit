@@ -57,7 +57,7 @@ It reads saved attachments only, never arbitrary paths or caller-supplied attach
 
 The conversation's Generated videos tab lists local tasks for the signed-in account, with playback, download, resume, refresh, Clear finished, and Clear all actions. Settings → Media & tasks keeps only the tool switches. Opening or refreshing the list does not generate media or probe upstream permissions.
 
-Both clear actions require confirmation and remove only the current account's local task records. They do not delete stored attachments, cancel upstream jobs, or stop billing. Clearing all also removes pending task records, so those tasks can no longer be recovered from this list.
+Both clear actions require confirmation and touch only the current account's local task records; neither deletes stored attachments, cancels upstream jobs, nor stops billing. Clear finished archives the finished rows instead of deleting them: they disappear from this list but keep their task-to-attachment mapping, so the MP4 stays playable and downloadable through any session card that already references it. Clear all physically removes the local records, including in-flight tasks, which can then no longer be recovered from this list. An in-flight poll or resume already waiting on the upstream is not cancelled; when its response lands, the late write is discarded instead of recreating the removed rows (the remote generation may still complete and bill normally).
 
 The tab does not display the old capability-observation panel. Server-side Responses image generation, voice, and server-side Python remain outside this feature.
 

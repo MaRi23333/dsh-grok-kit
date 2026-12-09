@@ -16,6 +16,8 @@
 - Moved video maintenance to the conversation's Generated videos tab, leaving media switches in Settings. Clear finished or all local tasks for the signed-in account without deleting attachments or cancelling upstream generation.
 - 适配新版宿主的已解析档案：图片预算三项由宿主类型提供，每图字节上限改用 `maxImageBytes`；辅助请求 purpose 类型放宽为字符串。清理设置页遗留的未使用变量。
 - Adapt to the host's resolved profile: the three image-budget fields now come from host types and the per-image byte cap uses `maxImageBytes`; the auxiliary-request purpose type is widened to string. Remove unused variables left in the settings page.
+- 视频任务清理加固（回应代码审查）：清理操作绑定请求时捕获的账号身份，并在文件锁内变更前复验，途中切号以 HTTP 403 中止，不再误删新账号记录。「清除已完成」改为归档（面板隐藏但保留任务到附件的映射，已有会话卡片仍可播放/下载）；「清除全部」物理删除并抑制在途轮询的迟到写回，已删任务不会复活，且不取消上游生成、不改变计费；若完成视频在下载前被清除，则不再抓取或保存该 MP4，避免产生无法访问的孤立附件。
+- Hardened video task clearing (review follow-ups): the clear is bound to the account identity captured by the request and re-verified under the file lock before any mutation, so an account switch mid-request aborts with HTTP 403 instead of deleting the new account's records. Clear finished now archives rows (panel-hidden, with the task-to-attachment mapping retained so existing session cards still play and download); Clear all physically deletes rows and suppresses late writes from in-flight polls so removed tasks cannot be resurrected, without cancelling the upstream generation or changing billing. When a finished video is cleared before its download runs, the MP4 is no longer fetched or saved, preventing unreachable orphan attachments.
 
 ## 0.2.13（2026-11-24）
 

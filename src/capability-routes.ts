@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { errorStatus, isTrustedRequest, readJson } from './auth-routes.ts'
 import { sanitizeDiagnosticMessage, type CapabilityTracker } from './capabilities.ts'
+import { VideoIdentityConflictError } from './video-core.ts'
 
 export const GROK_CAPABILITIES_PATH = '/plugins/dsh-grok-kit/capabilities'
 export const GROK_VIDEO_TASKS_PATH = '/plugins/dsh-grok-kit/video/tasks'
@@ -24,6 +25,8 @@ export interface GrokCapabilityRouteOptions {
    * Removes finished (`scope: 'done'`) or all (`scope: 'all'`) tasks of the
    * signed-in identity from the local store; never contacts the upstream and
    * never touches another account's records. Returns the count removed.
+   * For `done` the rows are archived (hidden, still downloadable), so the
+   * returned count means "hidden or removed" depending on the scope.
    * The route-captured identity is passed through and re-verified under the
    * manager's file lock before any mutation, so an OAuth switch mid-request
    * cannot delete the newly active account's records.
@@ -48,7 +51,10 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
 function guarded(handler: Handler): Handler {
   return async (req, res) => {
     try { await handler(req, res) } catch (error) {
-      const status = errorStatus(error)
+      // An identity conflict is a retryable 403, not a server fault: the
+      // manager aborted before mutating anything, so the client can re-read
+      // the current account's list and repeat the action if still intended.
+      const status = error instanceof VideoIdentityConflictError ? 403 : errorStatus(error)
       const message = status === 413 ? 'request body too large'
         : status === 400 ? 'invalid video task request'
           : 'video task request failed'
