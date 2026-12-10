@@ -177,7 +177,7 @@ type TasksStatus =
   | { kind: 'disabled' }
   | { kind: 'loading' }
   | { kind: 'error'; detail: string }
-  | { kind: 'ready'; tasks: VideoTaskResult[] }
+  | { kind: 'ready'; tasks: VideoTaskResult[]; partition?: string }
 
 /**
  * Local video task list: one read per mount/refresh. Each row renders the same
@@ -199,8 +199,14 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
     let live = true
     setStatus({ kind: 'loading' })
     requestJson(VIDEO_TASKS_PATH, {}, abort.signal)
-      .then(value => parseVideoTasks(value))
-      .then(tasks => { if (live) setStatus({ kind: 'ready', tasks }) })
+      .then(value => {
+        const tasks = parseVideoTasks(value)
+        const partition = typeof value === 'object' && value !== null && 'partition' in value
+          && typeof value.partition === 'string' && /^[a-f0-9]{64}$/.test(value.partition)
+          ? value.partition
+          : undefined
+        if (live) setStatus({ kind: 'ready', tasks, ...partition === undefined ? {} : { partition } })
+      })
       .catch((error: unknown) => {
         if (!live || abort.signal.aborted) return
         setStatus({ kind: 'error', detail: errorDetail(error) })
@@ -223,7 +229,11 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
     if (!window.confirm(t(confirmKey))) return
     setClearState({ kind: 'busy' })
     try {
-      const result = await requestJson(VIDEO_CLEAR_PATH, { method: 'POST', body: { scope } }, new AbortController().signal) as { removed?: unknown }
+      const partition = status.kind === 'ready' ? status.partition : undefined
+      const result = await requestJson(VIDEO_CLEAR_PATH, {
+        method: 'POST',
+        body: { scope, ...partition === undefined ? {} : { partition } },
+      }, new AbortController().signal) as { removed?: unknown }
       const removed = typeof result?.removed === 'number' ? result.removed : 0
       setClearState({ kind: 'done', removed })
       setReloadKey(key => key + 1)
@@ -243,7 +253,7 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
           <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || clearState.kind === 'busy' || !hasFinished} onClick={() => { void clearTasks('done') }}>
             {clearState.kind === 'busy' ? t('videoClearBusy') : t('videoClearDone')}
           </button>
-          <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || clearState.kind === 'busy' || !hasTasks} onClick={() => { void clearTasks('all') }}>
+          <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || clearState.kind === 'busy' || status.kind !== 'ready'} onClick={() => { void clearTasks('all') }}>
             {t('videoClearAll')}
           </button>
           <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || status.kind === 'loading'} onClick={() => { if (videoEnabled) setReloadKey(key => key + 1) }}>

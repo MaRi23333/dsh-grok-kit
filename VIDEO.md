@@ -33,7 +33,7 @@ Image sources may be full session image attachment references, data URIs, or loc
 - `pending`: generating upstream.
 - `downloading`: downloading/saving the result.
 - `done`: MP4 saved as a file attachment.
-- `interrupted`: query/save interrupted; resumable without resubmission.
+- `interrupted`: query/save interrupted; normally resumable without resubmission. A late result with `cleared: true` is not resumable because its local row was removed.
 - `failed`: definite failure.
 - `submission-unknown`: submission outcome cannot be confirmed. No automatic POST retry. A job whose request ID was never received may not be recoverable; status checks do not generate a replacement.
 
@@ -41,7 +41,7 @@ Image sources may be full session image attachment references, data URIs, or loc
 
 ## Storage and downloads
 
-Tasks are partitioned by a stable account digest under `DSH_HOME/dsh-grok-kit`, retaining up to 50 recent records per account. Pruning task records does not delete stored video attachments. Switching accounts cannot reveal or resume another account's tasks.
+Tasks are partitioned by a stable account digest under `DSH_HOME/dsh-grok-kit`, retaining up to 50 records per account. Active rows take priority and archived rows are evicted first. Pruning task records does not delete stored video attachments, but it removes the task-to-attachment lookup used by downloads. Switching accounts cannot reveal or resume another account's tasks.
 
 Downloads permit only `https://vidgen.x.ai`, reject redirects, omit OAuth headers, enforce streamed byte limits, and check the MP4 signature before saving via file attachment streams.
 
@@ -57,7 +57,9 @@ It reads saved attachments only, never arbitrary paths or caller-supplied attach
 
 The conversation's Generated videos tab lists local tasks for the signed-in account, with playback, download, resume, refresh, Clear finished, and Clear all actions. Settings → Media & tasks keeps only the tool switches. Opening or refreshing the list does not generate media or probe upstream permissions.
 
-Both clear actions require confirmation and touch only the current account's local task records; neither deletes stored attachments, cancels upstream jobs, nor stops billing. Clear finished archives the finished rows instead of deleting them: they disappear from this list but keep their task-to-attachment mapping, so the MP4 stays playable and downloadable through any session card that already references it. Clear all physically removes the local records, including in-flight tasks, which can then no longer be recovered from this list. An in-flight poll or resume already waiting on the upstream is not cancelled; when its response lands, the late write is discarded instead of recreating the removed rows (the remote generation may still complete and bill normally).
+Both clear actions require confirmation and touch only the current account's local task records; neither deletes stored attachments, cancels upstream jobs, nor stops billing. Clear finished archives the finished rows instead of deleting them: they disappear from this list but keep their task-to-attachment mapping, so the MP4 stays playable and downloadable through any session card that already references it. Clear all physically removes the local records, including in-flight tasks, which can then no longer be recovered from this list. An in-flight poll or resume already waiting on the upstream is not cancelled; when its response lands, the late write is discarded instead of recreating the removed rows (the remote generation may still complete and bill normally). A late result reports that the task was cleared and must not be resumed again.
+
+The local store keeps at most 50 task rows per account. Active rows take priority; archived rows are evicted first when space is needed. Therefore an archived card remains downloadable only while its row is retained — Clear all, or later retention pruning, removes that lookup while leaving the immutable attachment itself on disk.
 
 The tab does not display the old capability-observation panel. Server-side Responses image generation, voice, and server-side Python remain outside this feature.
 

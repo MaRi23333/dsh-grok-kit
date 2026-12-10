@@ -404,6 +404,13 @@ describe('parseClearBody', () => {
     expect(parseClearBody({ scope: 'all' })).toEqual({ scope: 'all' })
   })
 
+  it('accepts a list-issued partition token but rejects malformed tokens', () => {
+    const partition = 'a'.repeat(64)
+    expect(parseClearBody({ scope: 'all', partition })).toEqual({ scope: 'all', partition })
+    expect(parseClearBody({ scope: 'all', partition: 'raw-account-id' })).toBeUndefined()
+    expect(parseClearBody({ scope: 'all', partition: 1 })).toBeUndefined()
+  })
+
   it('rejects unknown scopes, extra fields, and malformed bodies', () => {
     expect(parseClearBody({ scope: 'finished' })).toBeUndefined()
     expect(parseClearBody({ scope: 'done', extra: 1 })).toBeUndefined()
@@ -529,5 +536,56 @@ describe('POST /video/tasks/clear', () => {
     expect(status).toBe(403)
     expect(body).toEqual({ error: 'video task request failed' })
     expect(JSON.stringify(body)).not.toMatch(/identity|path|token/)
+  })
+
+  it('captures the account before asynchronous authentication and refuses a switch before clear', async () => {
+    let identity = 'account-a'
+    const clear = vi.fn(async () => 1)
+    const { handlers } = setup({
+      identity: async () => identity,
+      authenticated: async () => {
+        identity = 'account-b'
+        return true
+      },
+      clear,
+    })
+    const { status } = await call(
+      handlers.get(GROK_VIDEO_CLEAR_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'all' }) }),
+      new MockResponse(),
+    )
+    expect(status).toBe(403)
+    expect(clear).not.toHaveBeenCalled()
+  })
+
+  it('rejects a clear carrying the partition token from a stale list after an account switch', async () => {
+    let identity = 'account-a'
+    const clear = vi.fn(async () => 1)
+    const { handlers } = setup({ identity: async () => identity, clear })
+    const listed = await call(handlers.get(GROK_VIDEO_TASKS_PATH)!, mockReq(), new MockResponse())
+    const partition = (listed.body as { partition: string }).partition
+    expect(partition).toMatch(/^[a-f0-9]{64}$/)
+    identity = 'account-b'
+    const { status } = await call(
+      handlers.get(GROK_VIDEO_CLEAR_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'all', partition }) }),
+      new MockResponse(),
+    )
+    expect(status).toBe(403)
+    expect(clear).not.toHaveBeenCalled()
+  })
+
+  it('passes the captured identity to list and resume queries', async () => {
+    const tasks = vi.fn(async (_identity?: string) => [TASK])
+    const resume = vi.fn(async (_taskId: string, _signal?: AbortSignal, _identity?: string) => TASK)
+    const { handlers } = setup({ identity: async () => 'account-a', tasks, resume })
+    await call(handlers.get(GROK_VIDEO_TASKS_PATH)!, mockReq(), new MockResponse())
+    expect(tasks).toHaveBeenCalledWith('account-a')
+    await call(
+      handlers.get(GROK_VIDEO_RESUME_PATH)!,
+      mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ taskId: UUID }) }),
+      new MockResponse(),
+    )
+    expect(resume).toHaveBeenCalledWith(UUID, expect.any(AbortSignal), 'account-a')
   })
 })

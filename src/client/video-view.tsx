@@ -100,6 +100,7 @@ export interface VideoTaskResult {
   resolution?: string
   attachment?: VideoTaskAttachment
   error?: string
+  cleared?: true
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -140,6 +141,7 @@ export function parseVideoTask(value: unknown): VideoTaskResult | undefined {
     prompt: typeof value['prompt'] === 'string' ? value['prompt'] : '',
     ...typeof value['duration'] === 'number' && Number.isFinite(value['duration']) ? { duration: value['duration'] } : {},
     ...typeof value['resolution'] === 'string' ? { resolution: value['resolution'] } : {},
+    ...value['cleared'] === true ? { cleared: true } : {},
     ...attachment === undefined ? {} : { attachment },
     ...typeof value['error'] === 'string' && value['error'] !== '' ? { error: value['error'] } : {},
   }
@@ -797,6 +799,7 @@ export function VideoMediaCard({ block, task: reported, t: translate, resetToken
   const attachment = attachments[0]
   const canPlay = task?.state === 'done' && attachment !== undefined
   const canContinue = task !== undefined
+    && task.cleared !== true
     && (task.state === 'pending' || task.state === 'downloading' || task.state === 'interrupted')
   const stateLabel = taskStateLabel(t, task?.state)
 

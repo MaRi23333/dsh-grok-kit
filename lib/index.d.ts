@@ -47,9 +47,9 @@ interface XaiOAuthTokenSource {
   /** Local, non-secret account partition. Missing identity must fail closed for durable tasks. */
   identity?(): Promise<string | undefined>;
   /** Resolve a current OAuth bearer. Implementations may refresh an expired token under their existing lock. */
-  resolve(signal?: AbortSignal): Promise<string | undefined>;
+  resolve(signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined>;
   /** Force-refresh after a server-side 401. Must stay OAuth-only and serialize refresh-token rotation. */
-  refresh?(rejectedAccessToken: string, signal?: AbortSignal): Promise<string | undefined>;
+  refresh?(rejectedAccessToken: string, signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined>;
 }
 /**
  * Build a token source that is OAuth-only by construction, including forced
@@ -696,6 +696,8 @@ interface VideoTaskResult {
   resolution?: string;
   attachment?: FileAttachmentRef;
   error?: string;
+  /** Late operation lost its local row to clear('all'); never resumable. */
+  cleared?: true;
 }
 interface VideoCapabilityEvent {
   /** Identity captured by the originating operation, never the later active account. */
@@ -746,6 +748,8 @@ declare class VideoTaskManager {
    * process and a manual resume of a deleted row fails as an unknown task.
    */
   private readonly clearedTasks;
+  /** Local token-free MP4 transfers that clear('all') may stop before commit. */
+  private readonly localTransfers;
   private disposed;
   constructor(options: VideoTaskManagerOptions);
   /** Submit one image-to-video task. POSTs exactly once; never re-POSTs an unknown outcome. */
@@ -756,18 +760,18 @@ declare class VideoTaskManager {
     resolution?: string;
   }, signal?: AbortSignal, source?: VideoSourceContext): Promise<VideoTaskResult>;
   /** One status poll (concurrent calls for one task merge into a single poll/download). */
-  status(taskId: string, signal?: AbortSignal): Promise<VideoTaskResult>;
+  status(taskId: string, signal?: AbortSignal, expectedIdentity?: string): Promise<VideoTaskResult>;
   /** Resume is the same single-poll continuation as status (frozen contract). */
-  resume(taskId: string, signal?: AbortSignal): Promise<VideoTaskResult>;
+  resume(taskId: string, signal?: AbortSignal, expectedIdentity?: string): Promise<VideoTaskResult>;
   /** Local-only listing: reads the store, never the network. */
-  list(): Promise<VideoTaskResult[]>;
+  list(expectedIdentity?: string): Promise<VideoTaskResult[]>;
   /**
    * Listing for the file-download route only: it also returns rows archived by
    * `clear('done')`, because their immutable MP4 attachments are still
    * referenced by existing session cards. It stays identity-partitioned and
    * re-checked like {@link list}, and must never back the visible panel.
    */
-  listForDownload(): Promise<VideoTaskResult[]>;
+  listForDownload(expectedIdentity?: string): Promise<VideoTaskResult[]>;
   /**
    * Remove finished tasks (`scope: 'done'`) or every task of the signed-in
    * identity (`scope: 'all'`) from the local store. Only this account's
@@ -795,14 +799,41 @@ declare class VideoTaskManager {
   private optionalIdentity;
   /** Fail closed: without a stable account identity no task data may be touched. */
   private requireIdentity;
-  /** Re-check the identity; a mid-operation account switch aborts the operation. */
+  /**
+   * Re-check the identity; a mid-operation account switch (including a sign-out
+   * that makes the active identity undefined) aborts the operation with a
+   * conflict error so Web routes can answer 403 instead of a generic 500.
+   */
   private assertIdentity;
   private emitCapability;
   private storeFileFor;
   /** Bounded, lock-free read of one identity's records (others' records are never returned). */
   private readRecordsFor;
-  /** Read-modify-write under the cross-process lock, with identity partitioning and retention. */
+  /** Best-effort pre-save check for clears committed by another manager. */
+  private taskRecordExists;
+  /**
+   * Read-modify-write under the cross-process lock, with identity partitioning
+   * and retention. Returns whether the row was actually written.
+   *
+   * `create` is only used for the pre-submit placeholder of a brand-new task id;
+   * every later write is an `update`. For updates, the row must still exist on
+   * disk under the lock: if `clear('all')` removed it after this operation read
+   * its snapshot, the write is dropped instead of resurrecting the row. This
+   * in-lock existence test is the authoritative tombstone and works across
+   * processes, unlike the in-memory {@link clearedTasks} fast path.
+   */
   private persistRecord;
+  /**
+   * Retention to {@link MAX_STORE_TASKS} rows. Active (visible) rows keep their
+   * slots first; archived (Clear-finished) rows fill only the remaining budget
+   * and are evicted before any active row, so hiding finished tasks can never
+   * push out a still-pollable paid task. Within each group the newest updatedAt
+   * wins, preserving the previous ordering for the all-active case.
+   */
+  private applyRetention;
+  /** Persist a state transition and never report success for a removed row. */
+  private persistUpdate;
+  private clearedResult;
   private readAllRecords;
   private runStatus;
   /** Download the finished MP4 (token-free, allowlisted host, bounded, signature-checked) and store it. */
@@ -886,9 +917,9 @@ interface GrokCapabilityRouteOptions {
   /** Optional for legacy callers; production supplies the stable OAuth partition. */
   identity?: () => Promise<string | undefined>;
   /** Local-only, already account-partitioned task summaries; never performs upstream probes. */
-  tasks: () => Promise<unknown[]>;
+  tasks: (identity?: string) => Promise<unknown[]>;
   /** Queries/downloads one task already owned by the current account, never generates. */
-  resume: (taskId: string, signal?: AbortSignal) => Promise<unknown>;
+  resume: (taskId: string, signal?: AbortSignal, identity?: string) => Promise<unknown>;
   /**
    * Removes finished (`scope: 'done'`) or all (`scope: 'all'`) tasks of the
    * signed-in identity from the local store; never contacts the upstream and
@@ -899,7 +930,7 @@ interface GrokCapabilityRouteOptions {
    * manager's file lock before any mutation, so an OAuth switch mid-request
    * cannot delete the newly active account's records.
    */
-  clear: (scope: 'done' | 'all', identity: string | undefined) => Promise<number>;
+  clear: (scope: 'done' | 'all', identity?: string) => Promise<number>;
 }
 declare function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabilityRouteOptions): void;
 /** Opt-in video defaults shared by host configuration and settings presentation. */
@@ -915,7 +946,7 @@ interface DownloadTask {
 interface VideoFileRouteOptions {
   enabled: boolean | (() => boolean);
   identity: () => Promise<string | undefined>;
-  tasks: () => Promise<readonly DownloadTask[]>;
+  tasks: (identity?: string) => Promise<readonly DownloadTask[]>;
   resolveAttachments: () => AttachmentStore | undefined;
   maxBytes?: number;
 }

@@ -383,10 +383,10 @@ export function apply(ctx: Context, config: Config): void {
     videoEnabled: () => mediaEnabled('videoTool'),
     authenticated,
     identity: currentIdentity,
-    tasks: () => video?.list() ?? Promise.resolve([]),
-    resume: (taskId, signal) => {
+    tasks: identity => video?.list(identity) ?? Promise.resolve([]),
+    resume: (taskId, signal, identity) => {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
-      return video.resume(taskId, signal)
+      return video.resume(taskId, signal, identity)
     },
     clear: (scope, identity) => {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
@@ -398,7 +398,7 @@ export function apply(ctx: Context, config: Config): void {
     identity: currentIdentity,
     // Include rows archived by clear('done'): session cards still download
     // their immutable attachments through this route.
-    tasks: () => video?.listForDownload() ?? Promise.resolve([]),
+    tasks: identity => video?.listForDownload(identity) ?? Promise.resolve([]),
     resolveAttachments: () => ctx.get('attachments'),
     maxBytes: validVideoMaxBytes(effectiveConfig.videoMaxBytes) ? effectiveConfig.videoMaxBytes : DEFAULT_VIDEO_MAX_BYTES,
   }))

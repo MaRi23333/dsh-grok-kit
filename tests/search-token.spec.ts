@@ -178,6 +178,30 @@ describe('createXaiOAuthSearchTokenSource', () => {
     await expect(createXaiOAuthSearchTokenSource(wrongSource.session).resolve()).resolves.toBeUndefined()
   })
 
+  it('rejects a bearer owned by another account even if the store switches back before the final read', async () => {
+    const credential: OAuthCredential = {
+      type: 'oauth', access: 'token-a', refresh: 'r', expires: Date.now() + 60_000, accountId: 'account-a',
+    }
+    const fixture = fakeSession({ credential, auth: { source: 'OAuth', auth: { apiKey: 'token-b' } } })
+    const expected = oauthIdentityOf(credential)
+    await expect(createXaiOAuthSearchTokenSource(fixture.session).resolve(undefined, expected)).resolves.toBeUndefined()
+  })
+
+  it('rejects a refreshed bearer that does not match the expected account credential', async () => {
+    const credential: OAuthCredential = {
+      type: 'oauth', access: 'old', refresh: 'r', expires: 1, accountId: 'account-a',
+    }
+    const fixture = fakeSession({
+      credential,
+      refresh: async current => ({ ...current, access: 'new-b', accountId: 'account-b' }),
+    })
+    // Simulate a host variant returning the rotated credential without committing
+    // it to this store: the final bearer/owner equality check must fail closed.
+    fixture.modify.mockImplementation(async (_providerId, fn) => await fn(fixture.current()) as OAuthCredential)
+    const expected = oauthIdentityOf(credential)
+    await expect(createXaiOAuthSearchTokenSource(fixture.session).refresh!('old', undefined, expected)).resolves.toBeUndefined()
+  })
+
   it('rotates an OAuth token under the credential-store modify lock', async () => {
     const credential: OAuthCredential = { type: 'oauth', access: 'old', refresh: 'refresh-old', expires: 1 }
     const fixture = fakeSession({
