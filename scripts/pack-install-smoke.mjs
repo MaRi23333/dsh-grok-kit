@@ -13,12 +13,11 @@
  *
  * Usage: node scripts/pack-install-smoke.mjs [0.2.3-alpha.4]
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_HOST, HOST_SETS, declaredHostPackageJson, hostPiAiError, npmPackArgs, quoteForShell, resolveHostPiAiPackageJson } from './host-contract.mjs'
+import { DEFAULT_HOST, HOST_SETS, declaredHostPackageJson, execCommand, hostPiAiError, npmPackArgs, resolveHostPiAiPackageJson } from './host-contract.mjs'
 
 const requestedDsh = process.argv[2] ?? DEFAULT_HOST
 if (!Object.hasOwn(HOST_SETS, requestedDsh)) {
@@ -29,17 +28,15 @@ const { dsh: EXPECTED_DSH, piAi: EXPECTED_PI_AI } = HOST_SETS[requestedDsh]
 const PROFILE = 'web'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const EXPECTED_PLUGIN_VERSION = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
-const shell = process.platform === 'win32'
 
 function run(file, args, opts = {}) {
-  return execFileSync(file, args, {
-    encoding: 'utf8',
-    shell,
-    ...opts,
-  })
+  return execCommand(file, args, opts)
 }
 
-const work = mkdtempSync(join(tmpdir(), 'dsh-grok-kit-smoke-'))
+// Canonicalize the scratch root (Windows drive-letter casing / 8.3 short paths,
+// macOS /var -> /private/var) so DSH_HOME matches the realpath spelling pnpm writes
+// into profile junctions; dsh-app-boot's profile prefix matching is case-sensitive.
+const work = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-grok-kit-smoke-')))
 const home = join(work, 'home')
 const dshHome = join(work, 'dsh-home')
 const npmCache = join(work, 'npm-cache')
@@ -115,7 +112,7 @@ try {
   mkdirSync(profileDir, { recursive: true })
   writeFileSync(join(profileDir, 'pnpm-workspace.yaml'), "allowBuilds:\n  '@google/genai': false\n  protobufjs: false\n")
 
-  run(bin, ['plugin', '--profile', PROFILE, 'add', quoteForShell(tarball)], { env, cwd: work, stdio: 'inherit' })
+  run(bin, ['plugin', '--profile', PROFILE, 'add', tarball], { env, cwd: work, stdio: 'inherit' })
 
   const dump = run(bin, ['--profile', PROFILE, '--dump-config'], { env, cwd: work })
   if (!dump.includes('dsh-grok-kit')) throw new Error('dump-config does not mention dsh-grok-kit')
@@ -140,6 +137,52 @@ try {
   if (!existsSync(join(pluginDir, 'lib', 'index.js'))) {
     throw new Error('installed plugin is missing lib/index.js')
   }
+  const resolveProbe = join(work, 'installed-plugin-resolution.mjs')
+  writeFileSync(resolveProbe, `
+import assert from 'node:assert/strict'
+import { realpathSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const [installAnchor, profileDir, entry] = process.argv.slice(2)
+const installUrl = pathToFileURL(installAnchor).href
+const profileUrl = new URL('./', pathToFileURL(join(profileDir, 'package.json'))).href
+const entryUrl = pathToFileURL(entry).href
+const boot = await import(import.meta.resolve('@deepseek-ai/dsh-app-boot', installUrl))
+// Newer hosts intercept resolution. Earlier hosts project their dependencies
+// into the profile when the CLI boots, so native resolution sees the links.
+if (typeof boot.createRuntimeResolution === 'function') {
+  const { Context } = await import(import.meta.resolve('@deepseek-ai/cordis', installUrl))
+  const profile = boot.loadProfileDirectory('dsh', profileDir, installAnchor)
+  const resolution = await boot.createRuntimeResolution({ installAnchor, profile })
+  new boot.PluginPackages(new Context(), { resolution })
+}
+
+// Resolve the plugin entry URL after host resolution setup so bare imports
+// check the real virtual-store location that Node loads rather than the
+// profile symlink/junction path.
+const resolvedEntryUrl = import.meta.resolve(entryUrl)
+const resolvedPackageUrl = import.meta.resolve('dsh-grok-kit', profileUrl)
+const realEntry = realpathSync(entry)
+assert.equal(resolvedPackageUrl, resolvedEntryUrl, 'profile package lookup must resolve the same plugin entry URL')
+assert.equal(realpathSync(fileURLToPath(resolvedEntryUrl)), realEntry, 'resolved plugin entry must match the real entry path')
+assert.equal(fileURLToPath(resolvedEntryUrl), realEntry, 'resolved plugin entry must dereference the profile link')
+
+const adapterUrl = import.meta.resolve('@deepseek-ai/dsh-llm-pi-ai', installUrl)
+const piAi = '@earendil-works/pi-ai'
+const hostPiAi = import.meta.resolve(piAi, adapterUrl)
+const pluginPiAi = import.meta.resolve(piAi, resolvedEntryUrl)
+assert.equal(realpathSync(fileURLToPath(pluginPiAi)), realpathSync(fileURLToPath(hostPiAi)), 'installed plugin and host adapter must resolve the same pi-ai entry')
+assert.equal(await import(pluginPiAi), await import(hostPiAi), 'installed plugin and host adapter must share the pi-ai module instance')
+const plugin = await import(resolvedEntryUrl)
+assert.equal(typeof plugin.createXaiOAuthAdapter, 'function')
+console.log('pack-install-smoke: resolved plugin entry ' + resolvedEntryUrl)
+console.log('pack-install-smoke: installed plugin and host adapter share ' + hostPiAi)
+`)
+  run(process.execPath, [
+    '--experimental-import-meta-resolve', resolveProbe,
+    join(dshDir, 'package.json'), profileDir, join(pluginDir, 'lib', 'index.js'),
+  ], { shell: false, env, cwd: work, timeout: 30_000, stdio: 'inherit' })
   console.log(`pack-install-smoke: OK — DSH ${EXPECTED_DSH} / pi-ai ${EXPECTED_PI_AI} / booted web profile loaded dsh-grok-kit@${EXPECTED_PLUGIN_VERSION}`)
 } finally {
   // The tarball lives inside `work`; removing the directory removes it too.

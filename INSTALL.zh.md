@@ -4,11 +4,11 @@
 
 给人和其他自动化 agent 用的完整步骤。
 
-> 分支范围：Core `0.2.3-alpha.3` 适配和对话页视频管理尚未发布到 npm。下文 npm 和上游 Git 示例安装的是上游发行版，其宿主要求以对应发行版为准。使用本分支时，请按「开发安装」构建本地检出目录，而不是克隆上游。
+> 下方 npm 与固定 Git 安装示例适用于已发布的版本。试用尚未发布的宿主适配和视频管理改动时，请使用 [Web 开发安装](#web-开发安装)。
 
 ## 先决条件
 
-- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI，Core 为 **0.2.2-rc.5** 或 **0.2.3-alpha.4**（rc 与 alpha 两条线的最新版本），由宿主提供 `@earendil-works/pi-ai` `1.8.0`（更旧的宿主版本不在支持范围内）。宿主必须让插件能够解析 pi-ai；可选 peer 仅避免自动补装，运行时仍然必需。桌面界面安装不要求 PATH 上有 `dsh`
+- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。候选验证覆盖 Core **0.2.2-rc.5** 和 **0.2.3-alpha.4**，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
 - xAI 允许走 OAuth API 的 X Subscription 或原 SuperGrok / X Premium 账号
 - 能打开浏览器完成 device-code 授权
 
@@ -54,11 +54,11 @@ pnpm dsh plugin --profile web add dsh-grok-kit@latest
 dsh plugin --profile web add dsh-grok-kit@0.2.13
 ```
 
-如果 PATH 中没有 `dsh`，可以使用固定宿主版本的 npx：
+如果 PATH 中没有 `dsh`，可以通过 `npx` 将本地构建的候选装进固定版本的 Web 宿主。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.3-alpha.3 web
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 如果这个 profile 已装过 GitHub 来源，先尝试显式请求 npm 最新版：
@@ -72,7 +72,7 @@ dsh plugin --profile web add dsh-grok-kit@latest
 需要可复现安装时，可固定到完整 Git 提交（以下命令固定到所示提交，不跟随默认分支滚动）：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae9b4f185dca477aeb2fd
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
 ```
 
 不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。
@@ -94,12 +94,20 @@ allowBuilds:
 
 ## Web 开发安装
 
+试用尚未发布的候选或特定分支/提交时，请在已检出的目标目录中直接运行以下构建与安装命令。如果从新克隆开始，请先检出目标分支或提交再构建；直接克隆默认分支会构建另一个版本。
+
 ```sh
-git clone https://github.com/MaRi23333/dsh-grok-kit
-cd dsh-grok-kit
 npm ci
 npm run check
 dsh plugin --profile web add .
+```
+
+若本地尚未检出仓库，先克隆并切换到目标分支或提交，再在目录内执行上面的命令：
+
+```sh
+git clone https://github.com/MaRi23333/dsh-grok-kit
+cd dsh-grok-kit
+git checkout <branch-or-commit>
 ```
 
 日常开发运行 `npm ci`（或 `npm install`）与 `npm run check` 即可。若需在本地环境链接真实宿主依赖进行调试，可按需可选运行 `node scripts/link-host-deps.mjs`。

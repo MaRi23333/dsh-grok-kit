@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -16,6 +16,15 @@ interface DeclaredHostPackage {
   overrides: Record<string, string>
 }
 
+interface ShellCommandSpec {
+  file: string
+  args: string[]
+  options: {
+    shell: boolean
+    windowsVerbatimArguments?: boolean
+  }
+}
+
 interface HostContract {
   DEFAULT_HOST: string
   HOST_SETS: Record<string, HostSet>
@@ -24,6 +33,8 @@ interface HostContract {
   readPackageVersion: (packageJsonPath: string) => string
   hostPiAiError: (actual: string, expected: string) => string | undefined
   quoteForShell: (argument: string, platform?: string) => string
+  shellCommandSpec: (file: string, args: string[], platform?: string, comspec?: string) => ShellCommandSpec
+  execCommand: (file: string, args: string[], opts?: Record<string, unknown>) => string
   npmPackArgs: (destination: string) => string[]
 }
 
@@ -103,7 +114,9 @@ describe('declared DSH host fixture', () => {
     const smoke = readFileSync(new URL('../scripts/pack-install-smoke.mjs', import.meta.url), 'utf8')
     const probe = readFileSync(new URL('../scripts/verify-host-compat.mjs', import.meta.url), 'utf8')
     for (const source of [ci, publish]) {
-      expect(source).toContain('node scripts/pack-install-smoke.mjs')
+      for (const version of SUPPORTED_HOSTS) {
+        expect(source).toContain(`node scripts/pack-install-smoke.mjs ${version}`)
+      }
       expect(source).not.toContain('npm install -g @deepseek-ai/dsh')
     }
     expect(smoke).toContain('declaredHostPackageJson')
@@ -137,6 +150,102 @@ describe('declared DSH host fixture', () => {
       const source = readFileSync(new URL(`../scripts/${name}`, import.meta.url), 'utf8')
       expect(source).toContain('npmPackArgs(work)')
       expect(source).not.toContain("'--pack-destination', work]")
+      expect(source).toContain('execCommand(')
+    }
+  })
+
+  it('resolves the installed plugin entry URL after host resolution setup before checking pi-ai', () => {
+    const smoke = readFileSync(new URL('../scripts/pack-install-smoke.mjs', import.meta.url), 'utf8')
+    const hookInstallIdx = smoke.indexOf('new boot.PluginPackages(new Context(), { resolution })')
+    const resolvedEntryIdx = smoke.indexOf('const resolvedEntryUrl = import.meta.resolve(entryUrl)')
+    const resolvedPackageIdx = smoke.indexOf("const resolvedPackageUrl = import.meta.resolve('dsh-grok-kit', profileUrl)")
+    const pluginPiAiIdx = smoke.indexOf('const pluginPiAi = import.meta.resolve(piAi, resolvedEntryUrl)')
+    const importPluginIdx = smoke.indexOf('const plugin = await import(resolvedEntryUrl)')
+
+    expect(hookInstallIdx).toBeGreaterThan(-1)
+    expect(resolvedEntryIdx).toBeGreaterThan(hookInstallIdx)
+    expect(resolvedPackageIdx).toBeGreaterThan(hookInstallIdx)
+    expect(pluginPiAiIdx).toBeGreaterThan(resolvedEntryIdx)
+    expect(importPluginIdx).toBeGreaterThan(resolvedEntryIdx)
+    expect(smoke).not.toContain('import.meta.resolve(piAi, entryUrl)')
+    expect(smoke).not.toContain('await import(entryUrl)')
+    expect(smoke).toContain('realpathSync(fileURLToPath(resolvedEntryUrl))')
+    expect(smoke).toContain("console.log('pack-install-smoke: resolved plugin entry ' + resolvedEntryUrl)")
+    expect(smoke).toContain("console.log('pack-install-smoke: installed plugin and host adapter share ' + hostPiAi)")
+  })
+
+  it('quotes executable and argument paths containing spaces safely across platforms', () => {
+    const posix = contract.shellCommandSpec(
+      '/tmp/a b/dsh',
+      ['plugin', '--profile', 'web', 'add', '/tmp/c d/pkg.tgz'],
+      'linux',
+    )
+    expect(posix).toEqual({
+      file: '/tmp/a b/dsh',
+      args: ['plugin', '--profile', 'web', 'add', '/tmp/c d/pkg.tgz'],
+      options: { shell: false },
+    })
+
+    const winBothSpaced = contract.shellCommandSpec(
+      'C:\\Users\\John Doe\\dsh.cmd',
+      ['plugin', '--profile', 'web', 'add', 'C:\\Temp Dir\\dsh-grok-kit-0.2.13.tgz'],
+      'win32',
+      'C:\\Windows\\System32\\cmd.exe',
+    )
+    expect(winBothSpaced).toEqual({
+      file: 'C:\\Windows\\System32\\cmd.exe',
+      args: [
+        '/d',
+        '/s',
+        '/c',
+        '""C:\\Users\\John Doe\\dsh.cmd" plugin --profile web add "C:\\Temp Dir\\dsh-grok-kit-0.2.13.tgz""',
+      ],
+      options: { shell: false, windowsVerbatimArguments: true },
+    })
+
+    const winBareNpm = contract.shellCommandSpec(
+      'npm',
+      contract.npmPackArgs('C:\\Temp Dir\\work'),
+      'win32',
+      'cmd.exe',
+    )
+    expect(winBareNpm).toEqual({
+      file: 'cmd.exe',
+      args: [
+        '/d',
+        '/s',
+        '/c',
+        '"npm pack --ignore-scripts --silent --json=false --pack-destination "C:\\Temp Dir\\work""',
+      ],
+      options: { shell: false, windowsVerbatimArguments: true },
+    })
+
+    // End-to-end execution with both the executable and an argument under spaced directories.
+    const root = mkdtempSync(join(tmpdir(), 'dsh grok exec '))
+    try {
+      const binDir = join(root, 'bin dir')
+      const argDir = join(root, 'arg dir')
+      mkdirSync(binDir, { recursive: true })
+      mkdirSync(argDir, { recursive: true })
+      const echoScript = join(binDir, 'echo args.mjs')
+      writeFileSync(echoScript, 'console.log(JSON.stringify(process.argv.slice(2)))\n')
+      let shimPath: string
+      if (process.platform === 'win32') {
+        shimPath = join(binDir, 'dsh shim.cmd')
+        writeFileSync(shimPath, `@"${process.execPath}" "%~dp0echo args.mjs" %*\r\n`)
+      } else {
+        shimPath = join(binDir, 'dsh shim')
+        writeFileSync(shimPath, `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/echo args.mjs" "$@"\n`)
+        chmodSync(shimPath, 0o755)
+      }
+      const spacedTarball = join(argDir, 'dsh-grok-kit 0.2.13.tgz')
+      const addOut = contract.execCommand(shimPath, ['plugin', '--profile', 'web', 'add', spacedTarball])
+      expect(JSON.parse(addOut)).toEqual(['plugin', '--profile', 'web', 'add', spacedTarball])
+
+      const versionOut = contract.execCommand(shimPath, ['--version'])
+      expect(JSON.parse(versionOut)).toEqual(['--version'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

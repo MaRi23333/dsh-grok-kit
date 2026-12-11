@@ -617,8 +617,8 @@ export class VideoTaskManager {
       // and never silently retried. This is the only 'create' write; every later
       // write for this id is an update that must find the row still present.
       await this.assertIdentity(identity)
-    const created = await this.persistRecord(identity, base, 'create')
-    if (!created.written) {
+      const created = await this.persistRecord(identity, base, 'create')
+      if (!created.written) {
         throw new Error('video task placeholder could not be persisted; submission was not started')
       }
       const update = async (patch: Partial<VideoTaskRecord> & Pick<VideoTaskRecord, 'state'>): Promise<VideoTaskResult> => {
@@ -628,15 +628,17 @@ export class VideoTaskManager {
         return this.persistUpdate(identity, record)
       }
       try {
-        await this.assertIdentity(identity)
-        let response = await post(access)
+        let response = await this.dispatchSubmission(identity, base.taskId, timed.signal, () => post(access))
+        if (response === undefined) return this.clearedResult(base)
         if (response.status === 401 && this.options.tokens.refresh !== undefined) {
           // A 401 is an explicit rejection before generation starts, so exactly
           // one refreshed retry is safe; 403/429 must never be treated as token faults.
           const refreshed = await this.options.tokens.refresh(access, timed.signal, identity)
           if (typeof refreshed === 'string' && refreshed.length > 0 && refreshed !== access) {
-            await this.assertIdentity(identity)
-            response = await post(refreshed)
+            await discardBody(response)
+            const retry = await this.dispatchSubmission(identity, base.taskId, timed.signal, () => post(refreshed))
+            if (retry === undefined) return this.clearedResult(base)
+            response = retry
           }
         }
         if (!response.ok) {
@@ -941,6 +943,33 @@ export class VideoTaskManager {
     return (await this.readRecordsFor(identity)).some(record => record.taskId === taskId)
   }
 
+  /** Order a paid dispatch against clear and retention, without waiting on xAI under the lock. */
+  private async dispatchSubmission(
+    identity: string,
+    taskId: string,
+    signal: AbortSignal,
+    post: () => Promise<Response>,
+  ): Promise<Response | undefined> {
+    const file = await this.storeFileFor(identity)
+    let response: Promise<Response> | undefined
+    try {
+      await withFileLock(file, async () => {
+        const records = await this.readAllRecords(file)
+        if (!records.some(record => record.identity === identity && record.taskId === taskId)) return
+        await this.assertIdentity(identity)
+        signal.throwIfAborted()
+        response = post()
+        // It can reject before the asynchronous lock release finishes.
+        void response.catch(() => {})
+      }, { waitMs: 10_000, signal })
+    } catch (error) {
+      // A failed lock release must not leave the already-dispatched response unread.
+      void response?.then(discardBody, () => {})
+      throw error
+    }
+    return response
+  }
+
   /**
    * Read-modify-write under the cross-process lock, with identity partitioning
    * and retention. Returns whether the row was actually written.
@@ -978,9 +1007,13 @@ export class VideoTaskManager {
         // re-insert it: a late poll must not bring a removed task back.
         return
       }
+      // Another poll may see an expired remote URL after this one saved a
+      // verified attachment. Prefer the saved result for the same request.
+      const completedSameRequest = record.state === 'done' && record.attachment !== undefined
+        && record.requestId !== undefined && record.requestId === existing?.requestId
       if (existing !== undefined && (
         existing.archived === true
-        || existing.state === 'done' || existing.state === 'failed'
+        || existing.state === 'done' || (existing.state === 'failed' && !completedSameRequest)
       )) {
         // A concurrent poll's older snapshot must not un-archive a finished
         // row, regress a terminal state, or overwrite its attachment mapping.

@@ -10,7 +10,7 @@
   <a href="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml"><img src="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/dsh-grok-kit"><img src="https://img.shields.io/npm/v/dsh-grok-kit.svg" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-4d6bfe.svg" alt="Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.3-4d6bfe" alt="DeepSeek Harness 0.2.3-alpha.3">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-Web%20%26%20Desktop-4d6bfe" alt="DeepSeek Harness Web 与桌面端">
   <img src="https://img.shields.io/badge/status-unofficial%20community%20plugin-7c84a8" alt="Unofficial community plugin">
 </p>
 
@@ -104,7 +104,7 @@
 
 ## 安装
 
-> 本分支的 Core `0.2.3-alpha.3` 适配和视频管理改动尚未发布到 npm。以下 npm 与上游 Git 示例安装的是上游发行版，不包含这些分支改动；使用本分支请从本地检出目录构建，参见 [开发安装](INSTALL.zh.md#开发安装)。
+> 下方 npm 与固定 Git 安装示例适用于已发布的版本。试用尚未发布的宿主适配和视频管理改动时，请使用 [开发安装](INSTALL.zh.md#web-开发安装)。
 
 桌面客户端和 Web 使用独立的插件安装与启用状态。请选择你实际使用的客户端；装到 Web profile 不会自动装到桌面端。
 
@@ -135,21 +135,21 @@ dsh plugin --profile web add dsh-grok-kit@0.2.13
 dsh web
 ```
 
-如果 PATH 中没有 `dsh`，可以使用同一个 CLI 包（固定宿主版本）：
+如果 PATH 中没有 `dsh`，可以通过 `npx` 将本地构建的候选装进固定版本的 Web 宿主。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.3-alpha.3 web
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 如果这个 profile 以前安装的是 GitHub 来源，可先尝试 `dsh plugin --profile web add dsh-grok-kit@latest`；若来源没有切换，先移除旧包再重新添加。
 
-**0.2.12** 包含设置界面刷新、会话搜索接入及依赖安全更新，不改变账号的订阅权限。配额请求兼容模式默认关闭，仅影响额度查询；图片、编辑和视频仍默认关闭，首次开启需确认风险、保存并重启。本分支适配 DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4`（rc 与 alpha 两条线的最新版本）与宿主提供的 `@earendil-works/pi-ai` `1.8.0`，更旧的宿主版本不在支持范围内，并将视频维护清单移至对话页顶部「已生成的视频」标签。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+已发布的 **0.2.13** 包含图片预算兼容、搜索接续隔离和配额页简化。图片生成、编辑和视频默认关闭，首次开启需确认、保存并重启。未发布的候选把视频管理移到了对话页顶部「已生成的视频」标签。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 需要可复现的 Git 安装时，以下命令固定到审核提交；不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 跟随 `main`，不是可复现锚点：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae9b4f185dca477aeb2fd
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
 ```
 
 完整 SHA 会固定安装结果；npm 安装则默认跟随 `latest` 稳定版本。
@@ -232,7 +232,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae
 
 ## 兼容性与限制
 
-- 当前支持目标为：DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4`（rc 与 alpha 两条线的最新版本），对应宿主提供的 `@earendil-works/pi-ai` `1.8.0`。pi-ai 由宿主提供，插件仅声明可选 peer，不单独安装副本；宿主必须让插件能够解析该包。独立 CLI 也需要此运行时依赖。“可选”仅用于避免包管理器自动补装，并非运行时可以缺省。更旧的宿主版本（含 0.1 线）不在支持范围内。
+- 当前候选的宿主验证覆盖 DeepSeek Harness Core `0.2.2-rc.5` 和 `0.2.3-alpha.4`，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本可安装，功能可用性取决于宿主实际提供的 API。插件和独立 CLI 都需要能解析 pi-ai，插件包复用宿主副本。
 - 某些订阅档位可能允许浏览器登录，却对聊天或服务端搜索返回 HTTP 403；这是账户资格/服务策略问题，不等同于 token 过期
 - HTTP 401 会在串行刷新后重试一次；403 不会按 token 过期处理
 - 不支持与另一个注册相同 xAI OAuth 路由的 bundle 同时安装；请先按 [INSTALL.zh.md](INSTALL.zh.md) 的迁移步骤移除冲突 bundle

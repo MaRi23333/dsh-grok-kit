@@ -4,11 +4,11 @@
 
 Idempotent runbook for humans and automation agents.
 
-> Branch scope: the Core `0.2.3-alpha.3` compatibility and conversation video-management changes are not published to npm. The npm and upstream Git examples install upstream releases, which retain their own host requirements. For this branch, build a local checkout as described under Development install rather than cloning upstream.
+> The npm and pinned Git examples install published versions. To try the unreleased host compatibility and video controls, follow [Web development install](#web-development-install).
 
 ## Prerequisites
 
-- The DeepSeek Harness desktop app, or the DSH CLI matching your Web host, with Core **0.2.2-rc.5** or **0.2.3-alpha.4** (the newest release of the rc and alpha lines) and host-provided `@earendil-works/pi-ai` `1.8.0` (older host versions are unsupported). The host must expose pi-ai to the plugin: it is an optional peer to prevent automatic installation, but required at runtime. Desktop GUI installation does not require `dsh` on PATH
+- The DeepSeek Harness desktop app or the DSH CLI matching your Web host. The candidate’s host checks cover Core **0.2.2-rc.5** and **0.2.3-alpha.4** with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the APIs the host provides. The desktop app can install the plugin through its UI.
 - An X Subscription or legacy SuperGrok / X Premium account that xAI allows on the OAuth API
 - A browser you can use to approve the device-code login
 
@@ -54,11 +54,11 @@ Or pin version 0.2.13:
 dsh plugin --profile web add dsh-grok-kit@0.2.13
 ```
 
-If `dsh` is not on PATH, run via pinned `npx`:
+If `dsh` is off PATH, use `npx` to install a locally built candidate into a pinned Web host.
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.3-alpha.3 web
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 If this profile already has the GitHub source, explicitly request the latest npm release first:
@@ -72,7 +72,7 @@ If the source does not switch, run `dsh plugin --profile web remove dsh-grok-kit
 For a reproducible install, pin a full Git commit (the command below pins the shown commit rather than following the rolling default branch):
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae9b4f185dca477aeb2fd
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
 ```
 
 `github:MaRi23333/dsh-grok-kit` without a SHA follows `main` and is **not** a reproducible pin.
@@ -94,12 +94,20 @@ The file is usually `~/.dsh/profiles/web/pnpm-workspace.yaml` (create it if miss
 
 ## Web development install
 
+To test an unreleased candidate or a specific branch or commit, run the build and install commands inside that checked-out directory. If you start from a fresh clone, check out the target branch or commit before building; cloning the default branch alone builds another version.
+
 ```sh
-git clone https://github.com/MaRi23333/dsh-grok-kit
-cd dsh-grok-kit
 npm ci
 npm run check
 dsh plugin --profile web add .
+```
+
+When starting without a local checkout, clone and switch to the target revision first:
+
+```sh
+git clone https://github.com/MaRi23333/dsh-grok-kit
+cd dsh-grok-kit
+git checkout <branch-or-commit>
 ```
 
 Routine development uses `npm ci` (or `npm install`) and `npm run check`. Running `node scripts/link-host-deps.mjs` is optional when linking live host dependencies for local debugging.

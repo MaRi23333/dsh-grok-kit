@@ -68,8 +68,10 @@ jobs:
         with:
           version: 11.21.0
 
-      - name: Isolated pack-install smoke
-        run: node scripts/pack-install-smoke.mjs
+      - name: Isolated pack-install smoke (DSH 0.2.2-rc.5)
+        run: node scripts/pack-install-smoke.mjs 0.2.2-rc.5
+      - name: Isolated pack-install smoke (DSH 0.2.3-alpha.4)
+        run: node scripts/pack-install-smoke.mjs 0.2.3-alpha.4
 
       # The newest release of each supported host line, each with its pi-ai pin.
       - name: Host compat probe (dsh-llm-pi-ai 0.2.2-rc.5 / pi-ai 1.8.0)

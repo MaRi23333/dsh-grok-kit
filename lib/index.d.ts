@@ -811,6 +811,8 @@ declare class VideoTaskManager {
   private readRecordsFor;
   /** Best-effort pre-save check for clears committed by another manager. */
   private taskRecordExists;
+  /** Order a paid dispatch against clear and retention, without waiting on xAI under the lock. */
+  private dispatchSubmission;
   /**
    * Read-modify-write under the cross-process lock, with identity partitioning
    * and retention. Returns whether the row was actually written.

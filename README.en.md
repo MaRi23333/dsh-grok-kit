@@ -10,7 +10,7 @@
   <a href="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml"><img src="https://github.com/MaRi23333/dsh-grok-kit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/dsh-grok-kit"><img src="https://img.shields.io/npm/v/dsh-grok-kit.svg" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-4d6bfe.svg" alt="Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.3-4d6bfe" alt="DeepSeek Harness 0.2.3-alpha.3">
+  <img src="https://img.shields.io/badge/DeepSeek%20Harness-Web%20%26%20Desktop-4d6bfe" alt="DeepSeek Harness Web and Desktop">
   <img src="https://img.shields.io/badge/status-unofficial%20community%20plugin-7c84a8" alt="Unofficial community plugin">
 </p>
 
@@ -104,7 +104,7 @@ The settings UI in 0.2.10 has five tabs: Account, Models, Search, Media, and Net
 
 ## Install
 
-> This branch's Core `0.2.3-alpha.3` compatibility and video-management changes are not published to npm. The npm and upstream Git examples below install upstream releases, not these branch changes. Build a local checkout to use this branch; see [Development install](INSTALL.md#development-install).
+> The npm and pinned Git examples below install published versions. To try the unreleased host compatibility and video controls, follow [Development install](INSTALL.md#web-development-install).
 
 Desktop and Web have separate plugin installations and activation states. Choose the client you use; installing into the Web profile does not install the plugin into Desktop.
 
@@ -135,21 +135,21 @@ dsh plugin --profile web add dsh-grok-kit@0.2.13
 dsh web
 ```
 
-If `dsh` is not on PATH, run the same CLI package through `npx` (pinned to the supported host version):
+If `dsh` is off PATH, use `npx` to install a locally built candidate into a pinned Web host.
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.3 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.3-alpha.3 web
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 If this profile previously used the GitHub source, first try `dsh plugin --profile web add dsh-grok-kit@latest`. If the source does not switch, remove the old package and add it again.
 
-**0.2.12** refreshes the settings UI, adds per-session search integration, and applies dependency security updates without changing subscription entitlements. Quota request compatibility mode is off by default and affects quota reads only. Image generation, editing, and video remain off by default; first-time enablement requires risk confirmation, saving, and a restart. This branch adapts to DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4` (the newest release of the rc and alpha lines) with host-provided `@earendil-works/pi-ai` `1.8.0`, and leaves older host versions unsupported, and moves video maintenance to the conversation's Generated videos tab. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
+The published **0.2.13** updates image budgets, keeps auxiliary requests out of search continuation, and simplifies the quota page. Image generation, editing, and video are off by default. Confirm, save, and restart the first time you enable them. The unreleased candidate moves video management to the conversation’s Generated videos tab. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
 
 For a reproducible Git install, the command below pins a reviewed commit. `github:MaRi23333/dsh-grok-kit` without a SHA follows `main` and is not a reproducible pin:
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae9b4f185dca477aeb2fd
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
 ```
 
 The full SHA fixes the installed source; the npm form follows the stable `latest` release by default.
@@ -232,7 +232,7 @@ Network also offers **Quota request compatibility mode**, off by default. If sig
 
 ## Compatibility and limitations
 
-- Supported host target: DeepSeek Harness Core `0.2.2-rc.5` / `0.2.3-alpha.4` (the newest release of the rc and alpha lines), with host-provided `@earendil-works/pi-ai` `1.8.0`. pi-ai is host-provided: the plugin declares an optional peer instead of installing its own copy, and the host must make it resolvable by the plugin. The standalone CLI also requires this runtime dependency. “Optional” only prevents automatic peer installation; it does not make pi-ai optional at runtime. Older host versions, including the 0.1 line, are out of scope.
+- The candidate’s host checks cover DeepSeek Harness Core `0.2.2-rc.5` and `0.2.3-alpha.4` with host-provided `@earendil-works/pi-ai` `1.8.0`. Other Core versions can install the plugin. Feature availability depends on the host APIs. Both the plugin and standalone CLI need to resolve pi-ai, and the plugin package uses the host’s copy.
 - Some subscription tiers may allow browser sign-in but return HTTP 403 for chat or server-side search; this is an entitlement/service-policy result, not necessarily an expired token
 - HTTP 401 is retried once after serialized refresh; 403 is not treated as token expiry
 - Running this bundle alongside another bundle that registers the same xAI OAuth route is unsupported; follow the migration steps in [INSTALL.md](INSTALL.md) and remove the conflicting bundle first

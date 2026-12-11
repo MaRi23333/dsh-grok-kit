@@ -14,12 +14,11 @@
  * Usage: node scripts/verify-host-compat.mjs [0.2.3-alpha.4]
  * Requires `npm run build` (or a committed lib/) first.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_HOST, HOST_SETS, npmPackArgs, quoteForShell } from './host-contract.mjs'
+import { DEFAULT_HOST, HOST_SETS, execCommand, npmPackArgs } from './host-contract.mjs'
 
 // Freeze the host fixture independently of the plugin's optional peers.
 // pi-ai is pulled by the host adapter, not installed on behalf of the plugin.
@@ -52,10 +51,9 @@ const DSH_FIXTURE_COMPONENTS = [
 const PROBE_MODEL = 'grok-4.6'
 const PROBE_ROUTE = 'xai-oauth'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const shell = process.platform === 'win32'
 
 function run(file, args, opts = {}) {
-  return execFileSync(file, args, { encoding: 'utf8', shell, ...opts })
+  return execCommand(file, args, opts)
 }
 
 const requested = process.argv[2] ?? DEFAULT_HOST
@@ -160,7 +158,7 @@ try {
     '--no-audit',
     '--no-fund',
     '--loglevel=error',
-    quoteForShell(tarball),
+    tarball,
     ...fixtureComponents.map(name => `@deepseek-ai/${name}@${set.dsh}`),
     `@deepseek-ai/schemastery@${set.schemastery}`,
     `@deepseek-ai/cordis@${set.cordis}`,
@@ -177,7 +175,7 @@ try {
     throw new Error(`probe resolved pi-ai ${installedPiAi}, expected ${set.piAi}`)
   }
 
-  run('node', ['--experimental-import-meta-resolve', 'probe.mjs'], { cwd: probeDir, env, stdio: 'inherit' })
+  run(process.execPath, ['--experimental-import-meta-resolve', 'probe.mjs'], { shell: false, cwd: probeDir, env, stdio: 'inherit' })
   console.log(`verify-host-compat[${requested}]: OK — resolveModel path clean on dsh-llm-pi-ai ${set.dsh} / pi-ai ${set.piAi}`)
 } finally {
   // The tarball lives inside `work`; removing the directory removes it too.

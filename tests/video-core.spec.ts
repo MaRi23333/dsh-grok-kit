@@ -29,6 +29,12 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 }
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 interface FetchHandlers {
   submit?: (init?: RequestInit) => Response | Promise<Response>
   poll?: (init?: RequestInit) => Response | Promise<Response>
@@ -900,19 +906,24 @@ describe('dispose and restart', () => {
     const { taskId } = await submitHarness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
     await submitHarness.manager.dispose()
 
+    const downloadEntered = deferred()
     const hanging = makeHarness({
       storePath,
       fetchMock: routeFetch({
         poll: () => json({ status: 'done', video: { url: 'https://vidgen.x.ai/v.mp4' } }),
         download: init => new Promise<Response>((_resolvePromise, rejectPromise) => {
-          init?.signal?.addEventListener('abort', () => rejectPromise((init.signal as AbortSignal).reason))
+          const signal = init?.signal
+          signal?.throwIfAborted()
+          signal?.addEventListener('abort', () => rejectPromise(signal.reason), { once: true })
+          downloadEntered.resolve()
         }),
       }),
     })
     const inFlight = hanging.manager.status(taskId)
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
+    const cancelled = expect(inFlight).rejects.toThrow(/disposed/)
+    await downloadEntered.promise
     await hanging.manager.dispose()
-    await expect(inFlight).rejects.toThrow(/disposed/)
+    await cancelled
     await expect(hanging.manager.list()).rejects.toThrow(/disposed/)
 
     const restarted = makeHarness({
@@ -1125,6 +1136,94 @@ describe('clear', () => {
     const restarted = makeHarness({ storePath, identity: async () => 'acc-a' })
     expect(await restarted.manager.list()).toEqual([])
     await expect(restarted.manager.status(submitted.taskId)).rejects.toThrow(/unknown video task/)
+  })
+
+  it.each(['first submission', '401 retry'])('does not dispatch a %s if another manager already cleared its row', async step => {
+    const storePath = await newStorePath()
+    const beforeDispatch = deferred()
+    const resumeDispatch = deferred()
+    async function pause() {
+      beforeDispatch.resolve()
+      await resumeDispatch.promise
+    }
+    const firstRequest = step === 'first submission'
+    const submitter = makeHarness({
+      storePath,
+      fetchMock: routeFetch({ submit: () => firstRequest ? json({ request_id: 'should-not-send' }) : json({}, 401) }),
+      refresh: async () => { await pause(); return 'fresh-token' },
+    })
+    if (firstRequest) {
+      const internal = submitter.manager as unknown as {
+        persistRecord: (identity: string, record: unknown, mode?: string) => Promise<unknown>
+      }
+      const persist = internal.persistRecord.bind(submitter.manager)
+      vi.spyOn(internal, 'persistRecord').mockImplementation(async (identity, record, mode) => {
+        const result = await persist(identity, record, mode)
+        if (mode === 'create') await pause()
+        return result
+      })
+    }
+    const clearing = makeHarness({ storePath })
+    const generating = submitter.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    await beforeDispatch.promise
+    try {
+      expect(await clearing.manager.clear('all')).toBe(1)
+    } finally {
+      resumeDispatch.resolve()
+    }
+    expect(isClearedTaskResult(await generating)).toBe(true)
+    expect(submitter.fetchMock).toHaveBeenCalledTimes(firstRequest ? 0 : 1)
+    expect(await clearing.manager.list()).toEqual([])
+  })
+
+  it('lets clear complete while a dispatched submission waits for its response', async () => {
+    const storePath = await newStorePath()
+    const started = deferred()
+    const finish = deferred<Response>()
+    const submitter = makeHarness({ storePath, fetchMock: routeFetch({
+      submit: () => { started.resolve(); return finish.promise },
+    }) })
+    const clearing = makeHarness({ storePath })
+    const generating = submitter.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    await started.promise
+    try {
+      expect(await clearing.manager.clear('all')).toBe(1)
+    } finally {
+      finish.resolve(json({ request_id: 'req-late' }))
+    }
+    expect(isClearedTaskResult(await generating)).toBe(true)
+    expect(await clearing.manager.list()).toEqual([])
+  })
+
+  it('keeps a verified saved video downloadable when another manager saw the remote URL expire', async () => {
+    const storePath = await newStorePath()
+    const expired = makeHarness({ storePath, fetchMock: routeFetch({ poll: () => json({ status: 'expired' }) }) })
+    const enteredSave = deferred()
+    const finishSave = deferred()
+    const saveFileStream = saver()
+    const save = saveFileStream.getMockImplementation()!
+    saveFileStream.mockImplementation(async input => {
+      const attachment = await save(input)
+      enteredSave.resolve()
+      await finishSave.promise
+      return attachment
+    })
+    const downloader = makeHarness({ storePath, saveFileStream, fetchMock: routeFetch({
+      poll: () => json({ status: 'done', video: { url: 'https://vidgen.x.ai/v.mp4' } }),
+    }) })
+    const { taskId } = await downloader.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    const completing = downloader.manager.status(taskId)
+    await enteredSave.promise
+    try {
+      expect(await expired.manager.status(taskId)).toMatchObject({ state: 'failed', error: 'video generation expired' })
+    } finally {
+      finishSave.resolve()
+    }
+    const completed = await completing
+    expect(completed).toMatchObject({ state: 'done', attachment: { bytes: MP4.byteLength } })
+    expect(await expired.manager.listForDownload()).toEqual([completed])
+    expect(await expired.manager.status(taskId)).toEqual(completed)
+    expect(expired.fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('drops the markInterruptedQuietly cleanup write when a rejected poll lands after clear(all)', async () => {
