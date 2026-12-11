@@ -35,7 +35,7 @@ Supporting behavior includes an xAI-only proxy, forced refresh and one retry on 
 
 Quota comes from the official billing/settings responses: percentage, period, plan and prepaid balance. A missing REST percentage triggers one gRPC verification. Only a complete, successful response with a valid current period can yield the proto3 implicit zero: 0% used / 100% remaining. Otherwise subscription details remain visible with unknown usage, never unlimited usage. Verification has its own short timeout, so its failure or timeout preserves already-read partial details; the whole-get deadline, cancellation and account checks still apply. Results are cached per account for at most 60 seconds; verified usage does not remain cached beyond its valid period, and the period is rechecked before returning it. An uncached read missing a percentage adds at most one gRPC request, and REST 429 never triggers it. Current-period checks rely on the local clock; clock skew can affect freshness and implicit-zero decisions. Unified billing is identified by the reported flag, not guessed from the plan name. Only the signed-in identity is shown; workspaces and seats are not aggregated. The plugin does not provide Cursor sign-in or integrations for other models or external agents.
 
-**0.2.13** fixes an image-budget error in Grok chats on newer DSH builds, keeps automatic titles and summaries out of the main conversation’s fused search continuation, and simplifies the account quota panel.
+**0.3.0** adds support for newer DSH hosts, moves video management into conversations, fixes the light settings theme, and makes `grok-4.7` the preferred model.
 
 ## Search in the main model turn
 
@@ -104,14 +104,13 @@ The settings UI in 0.2.10 has five tabs: Account, Models, Search, Media, and Net
 
 ## Install
 
-> The npm and pinned Git examples below install published versions. To try the unreleased host compatibility and video controls, follow [Development install](INSTALL.md#web-development-install).
 
 Desktop and Web have separate plugin installations and activation states. Choose the client you use; installing into the Web profile does not install the plugin into Desktop.
 
 ### Desktop app
 
 1. Open the desktop app and select **Plugins → Add plugin** in the sidebar.
-2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.2.13` to pin this release.
+2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.3.0` to pin this release.
 3. Click **Enable now** when installation finishes. If prompted to restart, fully quit through the application menu or tray **Quit** action, then reopen the app. Closing the window may only hide it.
 4. Check that **Settings → xAI Grok** is available, then sign in with an eligible account.
 
@@ -128,31 +127,29 @@ dsh web
 
 If the Web process is already running, stop it first, then run `dsh web` after installation and refresh the page. The commands below are for Web.
 
-You can also pin version 0.2.13:
+You can also pin version 0.3.0:
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.2.13
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 dsh web
 ```
 
-If `dsh` is off PATH, use `npx` to install a locally built candidate into a pinned Web host.
+If `dsh` is off PATH, use `npx` to install into a pinned Web host.
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
 npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 If this profile previously used the GitHub source, first try `dsh plugin --profile web add dsh-grok-kit@latest`. If the source does not switch, remove the old package and add it again.
 
-The published **0.2.13** updates image budgets, keeps auxiliary requests out of search continuation, and simplifies the quota page. Image generation, editing, and video are off by default. Confirm, save, and restart the first time you enable them. The unreleased candidate moves video management to the conversation’s Generated videos tab. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
+Image generation, editing, and video are off by default. Confirm, save, and restart the first time you enable them. Manage videos in the conversation’s Generated videos tab. See [CHANGELOG.md](CHANGELOG.md) for the full update notes.
 
-For a reproducible Git install, the command below pins a reviewed commit. `github:MaRi23333/dsh-grok-kit` without a SHA follows `main` and is not a reproducible pin:
+You can also pin the release by its Git tag:
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
 ```
-
-The full SHA fixes the installed source; the npm form follows the stable `latest` release by default.
 
 Open **Settings → xAI Grok**, finish sign-in, then choose `xai-oauth / grok-4.7` or another mainline Grok model currently visible to the account. A model already saved in dsh settings still takes precedence.
 
@@ -232,7 +229,7 @@ Network also offers **Quota request compatibility mode**, off by default. If sig
 
 ## Compatibility and limitations
 
-- The candidate’s host checks cover DeepSeek Harness Core `0.2.2-rc.5` and `0.2.3-alpha.4` with host-provided `@earendil-works/pi-ai` `1.8.0`. Other Core versions can install the plugin. Feature availability depends on the host APIs. Both the plugin and standalone CLI need to resolve pi-ai, and the plugin package uses the host’s copy.
+- Web installation was verified on DeepSeek Harness Core `0.2.2-rc.5` and `0.2.3-alpha.4` with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the host APIs. Both the plugin and standalone CLI need to resolve pi-ai, and the plugin package uses the host’s copy.
 - Some subscription tiers may allow browser sign-in but return HTTP 403 for chat or server-side search; this is an entitlement/service-policy result, not necessarily an expired token
 - HTTP 401 is retried once after serialized refresh; 403 is not treated as token expiry
 - Running this bundle alongside another bundle that registers the same xAI OAuth route is unsupported; follow the migration steps in [INSTALL.md](INSTALL.md) and remove the conflicting bundle first
@@ -261,7 +258,7 @@ Search [existing issues](https://github.com/MaRi23333/dsh-grok-kit/issues) first
 ```sh
 npm ci
 npm run check
-dsh plugin --profile web add ./dsh-grok-kit
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
 Routine development uses `npm ci` (or `npm install`) and `npm run check` for full typechecks, tests, and builds. Running `node scripts/link-host-deps.mjs` is optional when linking live host dependencies for local debugging, and is not mandatory to avoid modifying user profiles unintentionally.

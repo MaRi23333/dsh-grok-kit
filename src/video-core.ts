@@ -592,7 +592,7 @@ export class VideoTaskManager {
         headers: {
           'content-type': 'application/json',
           accept: 'application/json',
-          'user-agent': 'dsh-grok-kit/0.2.13',
+          'user-agent': 'dsh-grok-kit/0.3.0',
         },
         body: JSON.stringify(body),
         signal: timed.signal,
@@ -1135,7 +1135,7 @@ export class VideoTaskManager {
         redirect: 'error',
         headers: {
           accept: 'application/json',
-          'user-agent': 'dsh-grok-kit/0.2.13',
+          'user-agent': 'dsh-grok-kit/0.3.0',
         },
         signal: pollTimed.signal,
       })
@@ -1270,7 +1270,7 @@ export class VideoTaskManager {
       const response = await this.fetchImpl(remoteUrl, {
         method: 'GET',
         redirect: 'error',
-        headers: { accept: 'video/mp4', 'user-agent': 'dsh-grok-kit/0.2.13' },
+        headers: { accept: 'video/mp4', 'user-agent': 'dsh-grok-kit/0.3.0' },
         signal: timed.signal,
       })
       if (!response.ok) {

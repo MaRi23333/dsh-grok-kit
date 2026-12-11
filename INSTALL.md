@@ -4,11 +4,10 @@
 
 Idempotent runbook for humans and automation agents.
 
-> The npm and pinned Git examples install published versions. To try the unreleased host compatibility and video controls, follow [Web development install](#web-development-install).
 
 ## Prerequisites
 
-- The DeepSeek Harness desktop app or the DSH CLI matching your Web host. The candidate’s host checks cover Core **0.2.2-rc.5** and **0.2.3-alpha.4** with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the APIs the host provides. The desktop app can install the plugin through its UI.
+- The DeepSeek Harness desktop app or the DSH CLI matching your Web host. Web installation was verified on Core **0.2.2-rc.5** and **0.2.3-alpha.4** with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the APIs the host provides. The desktop app can install the plugin through its UI.
 - An X Subscription or legacy SuperGrok / X Premium account that xAI allows on the OAuth API
 - A browser you can use to approve the device-code login
 
@@ -17,7 +16,7 @@ Idempotent runbook for humans and automation agents.
 Desktop and Web have separate plugin installations and activation states. A plugin installed in Web must be installed separately in Desktop.
 
 1. Open the desktop app and select **Plugins → Add plugin** in the sidebar.
-2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.2.13` to pin this release.
+2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.3.0` to pin this release.
 3. Click **Enable now** when installation finishes. Closing the dialog instead keeps the plugin installed but disabled.
 4. If prompted to restart, fully quit through the application menu or tray **Quit** action, then reopen the app. Closing the window may only hide it. Check that **Settings → xAI Grok** is available.
 
@@ -48,16 +47,16 @@ From a DeepSeek Harness source checkout, prefix the same command with `pnpm`:
 pnpm dsh plugin --profile web add dsh-grok-kit@latest
 ```
 
-Or pin version 0.2.13:
+Or pin version 0.3.0:
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.2.13
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
-If `dsh` is off PATH, use `npx` to install a locally built candidate into a pinned Web host.
+If `dsh` is off PATH, use `npx` to install into a pinned Web host.
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
 npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
@@ -69,18 +68,18 @@ dsh plugin --profile web add dsh-grok-kit@latest
 
 If the source does not switch, run `dsh plugin --profile web remove dsh-grok-kit`, then add it again.
 
-For a reproducible install, pin a full Git commit (the command below pins the shown commit rather than following the rolling default branch):
+You can also pin the release by its Git tag:
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
 ```
 
-`github:MaRi23333/dsh-grok-kit` without a SHA follows `main` and is **not** a reproducible pin.
+`github:MaRi23333/dsh-grok-kit` without a version reference follows `main` and is **not** a reproducible pin.
 
 A local checkout can be installed by path instead:
 
 ```sh
-dsh plugin --profile web add ./dsh-grok-kit
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
 This repository ships `lib/`, so a git install does not run build scripts. If you installed an older commit and pnpm still asks for `allowBuilds` / `onlyBuiltDependencies`, put the printed package key in that profile's `pnpm-workspace.yaml` and re-run `add`:

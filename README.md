@@ -35,7 +35,7 @@
 
 额度使用官方 billing/settings 返回的百分比、周期、套餐及预付余额。REST 缺少使用百分比时会补查一次 gRPC；只有响应完整、状态成功且周期有效时，才按 proto3 隐式零值显示已用 0%／剩余 100%，不能核实时仍保留订阅详情、已用/剩余未知，不冒充无限额度。补查使用独立短超时，失败或补查超时不会抹去已读取的部分数据；整次读取超时、取消和账号校验仍然生效。结果按账号最多缓存 60 秒，已核实用量的缓存不跨有效周期，返回前也会重新校验周期；缺百分比的未缓存读取至多多发一次 gRPC 请求，REST 429 不触发补查。周期有效性依赖本机时钟，时钟偏差可能影响周期判断和隐式零值显示。统一计费标记来自接口，不根据套餐名猜测；仅展示当前登录身份，不汇总不同工作区或席位。本插件不提供 Cursor 登录或其他模型、外部 Agent 的接入。
 
-**0.2.13** 修复新版 DSH 在处理 Grok 对话图片时的预算错误，自动标题和摘要不再占用主对话的融合搜索接续记录，并精简账号页配额说明。
+**0.3.0** 适配新版 DSH，把视频管理移到对话页，修正设置页亮色主题，并将首选模型更新为 `grok-4.7`。
 
 ## 主循环融合搜索
 
@@ -104,14 +104,13 @@
 
 ## 安装
 
-> 下方 npm 与固定 Git 安装示例适用于已发布的版本。试用尚未发布的宿主适配和视频管理改动时，请使用 [开发安装](INSTALL.zh.md#web-开发安装)。
 
 桌面客户端和 Web 使用独立的插件安装与启用状态。请选择你实际使用的客户端；装到 Web profile 不会自动装到桌面端。
 
 ### 桌面客户端
 
 1. 打开桌面客户端，在侧栏进入 **插件（Plugins）→ 添加插件（Add plugin）**。
-2. 输入 `dsh-grok-kit@latest` 并安装；需要固定本版时输入 `dsh-grok-kit@0.2.13`。
+2. 输入 `dsh-grok-kit@latest` 并安装；需要固定本版时输入 `dsh-grok-kit@0.3.0`。
 3. 安装完成后点击 **立即启用（Enable now）**。若提示需要重启，通过应用菜单或托盘的 **Quit / 退出** 完整退出后重新打开；仅关闭窗口可能只是隐藏应用。
 4. 在 **设置 → xAI Grok** 中确认插件入口出现，再按账号资格完成登录。
 
@@ -128,31 +127,29 @@ dsh web
 
 如果 Web 进程已经在运行，先停止它，安装后再运行 `dsh web` 并刷新页面。以下命令均用于 Web。
 
-也可以固定安装 0.2.13：
+也可以固定安装 0.3.0：
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.2.13
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 dsh web
 ```
 
-如果 PATH 中没有 `dsh`，可以通过 `npx` 将本地构建的候选装进固定版本的 Web 宿主。
+如果 PATH 中没有 `dsh`，可以用 `npx` 在固定版本的 Web 宿主中安装。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
 npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 如果这个 profile 以前安装的是 GitHub 来源，可先尝试 `dsh plugin --profile web add dsh-grok-kit@latest`；若来源没有切换，先移除旧包再重新添加。
 
-已发布的 **0.2.13** 包含图片预算兼容、搜索接续隔离和配额页简化。图片生成、编辑和视频默认关闭，首次开启需确认、保存并重启。未发布的候选把视频管理移到了对话页顶部「已生成的视频」标签。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+图片生成、编辑和视频默认关闭，首次开启需确认、保存并重启。视频在对话页顶部的「已生成的视频」标签管理。完整变更见 [CHANGELOG.md](CHANGELOG.md)。
 
-需要可复现的 Git 安装时，以下命令固定到审核提交；不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 跟随 `main`，不是可复现锚点：
+也可以按 Git 标签安装固定版本：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
 ```
-
-完整 SHA 会固定安装结果；npm 安装则默认跟随 `latest` 稳定版本。
 
 打开 **设置 → xAI Grok**，完成登录后选择 `xai-oauth / grok-4.7` 或账号当前可见的其他主线 Grok 模型。已经保存在 dsh 设置中的模型仍有更高优先级。
 
@@ -232,7 +229,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99
 
 ## 兼容性与限制
 
-- 当前候选的宿主验证覆盖 DeepSeek Harness Core `0.2.2-rc.5` 和 `0.2.3-alpha.4`，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本可安装，功能可用性取决于宿主实际提供的 API。插件和独立 CLI 都需要能解析 pi-ai，插件包复用宿主副本。
+- 已验证 DeepSeek Harness Core `0.2.2-rc.5` 和 `0.2.3-alpha.4` 的 Web 安装，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。插件和独立 CLI 都需要能解析 pi-ai，插件包复用宿主副本。
 - 某些订阅档位可能允许浏览器登录，却对聊天或服务端搜索返回 HTTP 403；这是账户资格/服务策略问题，不等同于 token 过期
 - HTTP 401 会在串行刷新后重试一次；403 不会按 token 过期处理
 - 不支持与另一个注册相同 xAI OAuth 路由的 bundle 同时安装；请先按 [INSTALL.zh.md](INSTALL.zh.md) 的迁移步骤移除冲突 bundle
@@ -261,7 +258,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99
 ```sh
 npm ci
 npm run check
-dsh plugin --profile web add ./dsh-grok-kit
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
 日常开发运行 `npm ci`（或 `npm install`）并使用 `npm run check` 即可完成类型检查、测试与构建。当需要在本地开发环境中链接真实宿主依赖进行调试时，可按需可选运行 `node scripts/link-host-deps.mjs`（非强制，避免误改用户本地 profile）。

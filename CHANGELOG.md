@@ -1,23 +1,16 @@
 # 更新记录 / Changelog
 
-## 未发布 / Unreleased
+## 0.3.0（2026-12-12）
 
-- 并入上游 v0.2.10–v0.2.13（设置界面刷新、会话级融合搜索接入、图片预算参数修复、依赖安全更新）。
-- Merged upstream v0.2.10–v0.2.13 (settings UI refresh, per-session fused-search integration, image-budget fix, dependency security updates).
-- 偏好主线模型更新为 `grok-4.7`（pi-ai 已含完整描述符），视频模型白名单扩至 `grok-imagine-video` / `grok-imagine-video-1.5` / `grok-imagine-video-1.5-lite`。
-- Preferred mainline model updated to `grok-4.7` (full descriptor already in pi-ai); the video model allowlist now accepts `grok-imagine-video`, `grok-imagine-video-1.5` and `grok-imagine-video-1.5-lite`.
-- CI 验证 Core `0.2.2-rc.5` 与 `0.2.3-alpha.4` 的实际插件安装。运行时复用宿主的 DSH 组件和 pi-ai，开发和验证依赖继续固定。适配器提供两代宿主所需的图片预算字段。
-- CI checks plugin installation on Core `0.2.2-rc.5` and `0.2.3-alpha.4`. At runtime the plugin uses the host’s DSH packages and pi-ai. Development and test dependencies stay pinned. The adapter supplies the image budget fields used by both host generations.
-- 设置页亮色模式修复：实验功能卡片及其开关不再写死深色背景与反色文字，全部改用宿主主题令牌；状态色文字按对比度调校（成功色混入 60% 文字色，危险按钮填充压暗），亮暗两套主题均达到 WCAG AA。新增样式表守卫测试，防止固定颜色回退。
-- Settings light-mode fix: the experimental-feature card and its switches no longer pin a dark background or inverse text and now follow host theme tokens. Status colours are tuned for contrast (success mixes 60% into the text colour, the danger fill is darkened) so both themes meet WCAG AA. A new stylesheet guard test prevents a fixed colour from coming back.
-- 视频维护清单移至对话页顶部「已生成的视频」标签，设置页仅保留媒体开关；支持按当前账号清除已完成或全部本地任务，不删除附件、不取消上游生成。
-- Moved video maintenance to the conversation's Generated videos tab, leaving media switches in Settings. Clear finished or all local tasks for the signed-in account without deleting attachments or cancelling upstream generation.
-- 适配新版宿主的已解析档案：图片预算三项由宿主类型提供，每图字节上限改用 `maxImageBytes`；辅助请求 purpose 类型放宽为字符串。清理设置页遗留的未使用变量。
-- Adapt to the host's resolved profile: the three image-budget fields now come from host types and the per-image byte cap uses `maxImageBytes`; the auxiliary-request purpose type is widened to string. Remove unused variables left in the settings page.
-- 视频任务清理加固（回应代码审查）：清理操作绑定请求时捕获的账号身份，并在文件锁内变更前复验，途中切号以 HTTP 403 中止，不再误删新账号记录。「清除已完成」改为归档（面板隐藏但保留任务到附件的映射，已有会话卡片仍可播放/下载）；「清除全部」物理删除并抑制在途轮询的迟到写回，已删任务不会复活，且不取消上游生成、不改变计费；若完成视频在下载前被清除，则不再抓取或保存该 MP4，避免产生无法访问的孤立附件。
-- Hardened video task clearing (review follow-ups): the clear is bound to the account identity captured by the request and re-verified under the file lock before any mutation, so an account switch mid-request aborts with HTTP 403 instead of deleting the new account's records. Clear finished now archives rows (panel-hidden, with the task-to-attachment mapping retained so existing session cards still play and download); Clear all physically deletes rows and suppresses late writes from in-flight polls so removed tasks cannot be resurrected, without cancelling the upstream generation or changing billing. When a finished video is cleared before its download runs, the MP4 is no longer fetched or saved, preventing unreachable orphan attachments.
-- 状态更新和提交视频请求时会在文件锁内确认原任务仍存在。清除先完成时，待发的首次请求或 401 重试会跳过。已成功保存到本地的影片仍可下载，即使另一个轮询先收到远端过期状态。
-- State updates and video submissions check that the original task still exists under the file lock. Clearing a task before dispatch skips the pending submission or 401 retry. A video already saved locally remains downloadable if another poll reported the remote result had expired.
+- 适配新版 DSH 并复用宿主提供的 pi-ai。Web 安装已验证 Core `0.2.2-rc.5` 和 `0.2.3-alpha.4`。
+- 首选模型更新为 `grok-4.7`，并增加对 `grok-imagine-video-1.5` 和 `grok-imagine-video-1.5-lite` 的支持。
+- 在对话页的「已生成的视频」标签管理当前账号的视频。清除已完成记录后，原来的会话卡片仍可播放或下载。已发出的生成请求仍可能计费。
+- 修正亮色设置页的实验功能卡片、开关和状态文字。
+
+- Reuses the host’s pi-ai on newer DSH releases. Web installation was verified on Core `0.2.2-rc.5` and `0.2.3-alpha.4`.
+- Prefers `grok-4.7` and adds support for `grok-imagine-video-1.5` and `grok-imagine-video-1.5-lite`.
+- Manage the signed-in account’s videos in the conversation’s Generated videos tab. Existing conversation cards still play or download videos after clearing finished tasks. Requests already sent may still incur charges.
+- Fixes the experimental controls and status text in the light settings theme.
 
 ## 0.2.13（2026-11-24）
 

@@ -4,11 +4,10 @@
 
 给人和其他自动化 agent 用的完整步骤。
 
-> 下方 npm 与固定 Git 安装示例适用于已发布的版本。试用尚未发布的宿主适配和视频管理改动时，请使用 [Web 开发安装](#web-开发安装)。
 
 ## 先决条件
 
-- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。候选验证覆盖 Core **0.2.2-rc.5** 和 **0.2.3-alpha.4**，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
+- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。Web 安装已验证 Core **0.2.2-rc.5** 和 **0.2.3-alpha.4**，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
 - xAI 允许走 OAuth API 的 X Subscription 或原 SuperGrok / X Premium 账号
 - 能打开浏览器完成 device-code 授权
 
@@ -17,7 +16,7 @@
 桌面与 Web 的插件安装和启用状态独立；已在 Web 中安装的插件需要另行装到桌面端。
 
 1. 打开桌面客户端，在侧栏进入 **插件（Plugins）→ 添加插件（Add plugin）**。
-2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.2.13` 固定本版。
+2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.3.0` 固定本版。
 3. 安装完成后点击 **立即启用（Enable now）**；直接关闭对话框会保留安装结果，但不会启用插件。
 4. 若界面提示需要重启，通过应用菜单或托盘的 **Quit / 退出** 完整退出后重开；仅关闭窗口可能只是隐藏应用。随后在 **设置 → xAI Grok** 中确认入口出现。
 
@@ -48,16 +47,16 @@ dsh plugin --profile web add dsh-grok-kit@latest
 pnpm dsh plugin --profile web add dsh-grok-kit@latest
 ```
 
-也可以固定安装 0.2.13：
+也可以固定安装 0.3.0：
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.2.13
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
-如果 PATH 中没有 `dsh`，可以通过 `npx` 将本地构建的候选装进固定版本的 Web 宿主。
+如果 PATH 中没有 `dsh`，可以用 `npx` 在固定版本的 Web 宿主中安装。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
 npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
@@ -69,18 +68,18 @@ dsh plugin --profile web add dsh-grok-kit@latest
 
 如果来源没有切换，先运行 `dsh plugin --profile web remove dsh-grok-kit`，再重新添加。
 
-需要可复现安装时，可固定到完整 Git 提交（以下命令固定到所示提交，不跟随默认分支滚动）：
+也可以按 Git 标签安装固定版本：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
 ```
 
-不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。
+不带版本引用的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。
 
 本地检出目录也可以直接装：
 
 ```sh
-dsh plugin --profile web add ./dsh-grok-kit
+dsh plugin --profile web add dsh-grok-kit@0.3.0
 ```
 
 仓库已经带构建好的 `lib/`，git 安装不跑构建脚本。若你装到的还是旧提交、pnpm 仍提示 `allowBuilds` / `onlyBuiltDependencies`，把提示里的包名写进该 profile 的 `pnpm-workspace.yaml` 后再 `add` 一次：
