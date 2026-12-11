@@ -4,9 +4,11 @@
 
 给人和其他自动化 agent 用的完整步骤。
 
+> 下方 npm 与固定 Git 安装示例适用于已发布的版本。试用尚未发布的宿主适配和视频管理改动时，请使用 [Web 开发安装](#web-开发安装)。
+
 ## 先决条件
 
-- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI（当前冻结支持 **0.2.0-rc.2**，配套 `@earendil-works/pi-ai@0.87.1`，Node 22/24；不再支持旧 0.1 宿主线）。桌面界面安装不要求 PATH 上有 `dsh`
+- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。候选验证覆盖 Core **0.2.2-rc.5** 和 **0.2.3-alpha.4**，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
 - xAI 允许走 OAuth API 的 X Subscription 或原 SuperGrok / X Premium 账号
 - 能打开浏览器完成 device-code 授权
 
@@ -52,11 +54,11 @@ pnpm dsh plugin --profile web add dsh-grok-kit@latest
 dsh plugin --profile web add dsh-grok-kit@0.2.13
 ```
 
-如果 PATH 中没有 `dsh`，可以使用固定宿主版本的 npx：
+如果 PATH 中没有 `dsh`，可以通过 `npx` 将本地构建的候选装进固定版本的 Web 宿主。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.0-rc.2 plugin --profile web add dsh-grok-kit@latest
-npx @deepseek-ai/dsh@0.2.0-rc.2 web
+npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add ./dsh-grok-kit
+npx @deepseek-ai/dsh@0.2.3-alpha.4 web
 ```
 
 如果这个 profile 已装过 GitHub 来源，先尝试显式请求 npm 最新版：
@@ -70,7 +72,7 @@ dsh plugin --profile web add dsh-grok-kit@latest
 需要可复现安装时，可固定到完整 Git 提交（以下命令固定到所示提交，不跟随默认分支滚动）：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#0578aad2ac07a60e664ae9b4f185dca477aeb2fd
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#cfd2b56cc67f675145e99f2c6e6b37a2fcf8bca9
 ```
 
 不带 SHA 的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。
@@ -92,12 +94,20 @@ allowBuilds:
 
 ## Web 开发安装
 
+试用尚未发布的候选或特定分支/提交时，请在已检出的目标目录中直接运行以下构建与安装命令。如果从新克隆开始，请先检出目标分支或提交再构建；直接克隆默认分支会构建另一个版本。
+
 ```sh
-git clone https://github.com/MaRi23333/dsh-grok-kit
-cd dsh-grok-kit
 npm ci
 npm run check
 dsh plugin --profile web add .
+```
+
+若本地尚未检出仓库，先克隆并切换到目标分支或提交，再在目录内执行上面的命令：
+
+```sh
+git clone https://github.com/MaRi23333/dsh-grok-kit
+cd dsh-grok-kit
+git checkout <branch-or-commit>
 ```
 
 日常开发运行 `npm ci`（或 `npm install`）与 `npm run check` 即可。若需在本地环境链接真实宿主依赖进行调试，可按需可选运行 `node scripts/link-host-deps.mjs`。
@@ -111,7 +121,7 @@ dsh plugin --profile web add .
 1. 打开桌面客户端；Web 用户运行 `dsh web`（或 `dsh --profile web`）
 2. 设置 → xAI Grok → 登录 Grok / X 订阅（已登录时为“重新登录”以切换账号）
 3. 在浏览器里批准
-4. 模型选择器里选 `xai-oauth` 下的主线 Grok 模型（如 `grok-4.6`；通常会自动选中偏好型号）
+4. 模型选择器里选 `xai-oauth` 下的主线 Grok 模型（如 `grok-4.7`；通常会自动选中偏好型号）
 
 登录成功后插件会请求 `GET /v1/models`，并缓存账号可见的模型 id。
 

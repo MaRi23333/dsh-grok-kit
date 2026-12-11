@@ -5,29 +5,34 @@
 //
 
 /**
- * Capability snapshot and local video task panels for the xAI Grok settings
- * page (`XaiSettings` embeds {@link CapabilitiesView}).
+ * Capability snapshot and local video task panels. The settings page no longer
+ * mounts the task list itself: `grok-media-view` embeds {@link VideoTasksView}
+ * as a conversation-page tab, while {@link CapabilitiesView} remains available
+ * for hosts/tests that render the combined panel.
  *
  * Contract rules honoured here:
  *   - reads only the frozen same-origin routes: `GET
  *     /plugins/dsh-grok-kit/capabilities` and `GET
- *     /plugins/dsh-grok-kit/video/tasks`; the query/resume and file-byte
+ *     /plugins/dsh-grok-kit/video/tasks`, plus the clear action `POST
+ *     /plugins/dsh-grok-kit/video/tasks/clear`; the query/resume and file-byte
  *     actions live inside the shared {@link VideoMediaCard} (same card, same
- *     visuals and the same state actions as the session toolview — the old
- *     debug-style row dump is gone);
+ *     visuals and the same state actions as the session toolview);
  *   - no automatic probing, no timer polling of the upstream, no invented
  *     quota numbers. The snapshot payload still parses its `quota` field so
  *     the wire contract stays frozen, but nothing renders it here any more:
  *     the account page's own `QuotaView` owns the quota reading;
  *   - loading and error states are real, and every fetch is aborted when the
  *     component unmounts;
+   *   - clearing touches only this account's local records: Clear finished
+   *     archives rows (hidden here, still downloadable via retained cards) and
+   *     Clear all deletes them; the host attachment store is immutable and its
+   *     files are never deleted here;
  *   - signed-out viewers receive the shape with all features `unverified`
- *     (the host clears its records on sign-out). The panel is remounted by the
- *     settings page on every account change (`key` = account status +
- *     generation, bumped by sign-in / import / sign-out), which aborts its
- *     in-flight requests, revokes any blob URL and drops every task row — so
- *     one account's tasks or diagnostics are never rendered for the next.
- *     The task list is not mounted at all while signed out.
+ *     (the host clears its records on sign-out). A panel is remounted on every
+ *     account change, which aborts its in-flight requests, revokes any blob
+ *     URL and drops every task row — so one account's tasks or diagnostics
+ *     are never rendered for the next. The task list is not mounted at all
+ *     while signed out.
  */
 
 import { useEffect, useState } from 'react'
@@ -38,6 +43,7 @@ import type { VideoTaskResult } from './video-view.tsx'
 
 const CAPABILITIES_PATH = '/plugins/dsh-grok-kit/capabilities'
 const VIDEO_TASKS_PATH = '/plugins/dsh-grok-kit/video/tasks'
+const VIDEO_CLEAR_PATH = '/plugins/dsh-grok-kit/video/tasks/clear'
 
 /** Settings locale binder shape (injected by `XaiSettings`). */
 export type SettingsTranslate = (key: XaiOAuthSettingsKey, params?: Record<string, unknown>) => string
@@ -154,6 +160,7 @@ const itemStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap
 const labelStyle: CSSProperties = { fontSize: 11, lineHeight: '18px', color: 'var(--gk-muted, var(--dsw-alias-label-tertiary, #81858c))', overflowWrap: 'anywhere' }
 const dotStyle: CSSProperties = { width: 6, height: 6, borderRadius: '50%', background: 'currentColor', flexShrink: 0 }
 const emptyStyle: CSSProperties = { ...bodyStyle, padding: '20px 16px', borderRadius: 14, background: 'var(--gk-soft, var(--dsw-alias-bg-layer-1, #f5f5f5))' }
+const successStyle: CSSProperties = { ...bodyStyle, color: 'var(--gk-success, var(--dsw-alias-state-success-primary, #21865a))' }
 
 const STATE_TONE: Record<CapabilityFeatureState, string> = {
   unverified: 'var(--gk-muted, var(--dsw-alias-label-tertiary, #81858c))',
@@ -170,7 +177,7 @@ type TasksStatus =
   | { kind: 'disabled' }
   | { kind: 'loading' }
   | { kind: 'error'; detail: string }
-  | { kind: 'ready'; tasks: VideoTaskResult[] }
+  | { kind: 'ready'; tasks: VideoTaskResult[]; partition?: string }
 
 /**
  * Local video task list: one read per mount/refresh. Each row renders the same
@@ -181,6 +188,7 @@ type TasksStatus =
 export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; videoEnabled: boolean }) {
   const [status, setStatus] = useState<TasksStatus>({ kind: videoEnabled ? 'loading' : 'disabled' })
   const [reloadKey, setReloadKey] = useState(0)
+  const [clearState, setClearState] = useState<{ kind: 'idle' | 'busy' | 'done' | 'error'; removed?: number }>({ kind: 'idle' })
 
   useEffect(() => {
     if (!videoEnabled) {
@@ -191,8 +199,14 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
     let live = true
     setStatus({ kind: 'loading' })
     requestJson(VIDEO_TASKS_PATH, {}, abort.signal)
-      .then(value => parseVideoTasks(value))
-      .then(tasks => { if (live) setStatus({ kind: 'ready', tasks }) })
+      .then(value => {
+        const tasks = parseVideoTasks(value)
+        const partition = typeof value === 'object' && value !== null && 'partition' in value
+          && typeof value.partition === 'string' && /^[a-f0-9]{64}$/.test(value.partition)
+          ? value.partition
+          : undefined
+        if (live) setStatus({ kind: 'ready', tasks, ...partition === undefined ? {} : { partition } })
+      })
       .catch((error: unknown) => {
         if (!live || abort.signal.aborted) return
         setStatus({ kind: 'error', detail: errorDetail(error) })
@@ -203,13 +217,49 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
     }
   }, [reloadKey, videoEnabled])
 
+  /**
+   * Clear finished or all tasks of the signed-in account from the local store.
+   * Confirmed (the `all` scope deletes everything, including in-flight rows
+   * that cannot be re-listed); on success the list reloads so the panel and
+   * the cleared store stay in sync. Never contacts the upstream.
+   */
+  const clearTasks = async (scope: 'done' | 'all'): Promise<void> => {
+    if (!videoEnabled || clearState.kind === 'busy') return
+    const confirmKey = scope === 'all' ? 'videoClearConfirmAll' : 'videoClearConfirmDone'
+    if (!window.confirm(t(confirmKey))) return
+    setClearState({ kind: 'busy' })
+    try {
+      const partition = status.kind === 'ready' ? status.partition : undefined
+      const result = await requestJson(VIDEO_CLEAR_PATH, {
+        method: 'POST',
+        body: { scope, ...partition === undefined ? {} : { partition } },
+      }, new AbortController().signal) as { removed?: unknown }
+      const removed = typeof result?.removed === 'number' ? result.removed : 0
+      setClearState({ kind: 'done', removed })
+      setReloadKey(key => key + 1)
+    } catch {
+      setClearState({ kind: 'error' })
+    }
+  }
+
+  const hasTasks = videoEnabled && status.kind === 'ready' && status.tasks.length > 0
+  const hasFinished = hasTasks && (status as { tasks: VideoTaskResult[] }).tasks.some(task => task.state === 'done')
+
   return (
     <section aria-label={t('videoTasksTitle')} aria-busy={videoEnabled && status.kind === 'loading'} style={{ display: 'flex', flexDirection: 'column', gap: 12, borderTop: '1px solid var(--gk-line, var(--dsw-alias-border-l2, #e5e5e5))', paddingTop: 20, minWidth: 0 }}>
       <div style={rowStyle}>
         <h4 className="gk-title" style={{ ...titleStyle, fontSize: 14 }}>{t('videoTasksTitle')}</h4>
-        <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || status.kind === 'loading'} onClick={() => { if (videoEnabled) setReloadKey(key => key + 1) }}>
-          {t('videoTasksRefresh')}
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || clearState.kind === 'busy' || !hasFinished} onClick={() => { void clearTasks('done') }}>
+            {clearState.kind === 'busy' ? t('videoClearBusy') : t('videoClearDone')}
+          </button>
+          <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || clearState.kind === 'busy' || status.kind !== 'ready'} onClick={() => { void clearTasks('all') }}>
+            {t('videoClearAll')}
+          </button>
+          <button className="gk-button" type="button" style={buttonStyle} disabled={!videoEnabled || status.kind === 'loading'} onClick={() => { if (videoEnabled) setReloadKey(key => key + 1) }}>
+            {t('videoTasksRefresh')}
+          </button>
+        </div>
       </div>
       {videoEnabled ? <p style={hintStyle}>{t('videoTasksIntro')}</p> : null}
       {videoEnabled ? null : <p className="gk-empty" style={emptyStyle}>{t('videoTasksDisabled')}</p>}
@@ -221,10 +271,12 @@ export function VideoTasksView({ t, videoEnabled }: { t: SettingsTranslate; vide
           {status.detail === '' ? null : <p style={errorStyle}>{status.detail}</p>}
         </>
       ) : null}
+      {clearState.kind === 'done' ? <p role="status" style={successStyle}>{t('videoClearDoneFeedback', { n: String(clearState.removed ?? 0) })}</p> : null}
+      {clearState.kind === 'error' ? <p role="alert" style={errorStyle}>{t('videoClearFailed')}</p> : null}
       {videoEnabled && status.kind === 'ready' && status.tasks.length === 0 ? <p className="gk-empty" style={emptyStyle}>{t('videoTasksEmpty')}</p> : null}
-      {videoEnabled && status.kind === 'ready' && status.tasks.length > 0 ? (
+      {hasTasks ? (
         <ul style={listStyle}>
-          {status.tasks.map(task => (
+          {(status as { tasks: VideoTaskResult[] }).tasks.map(task => (
             <li key={task.taskId} style={{ listStyle: 'none' }}>
               <VideoMediaCard
                 task={task}

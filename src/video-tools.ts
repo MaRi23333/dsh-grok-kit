@@ -22,6 +22,7 @@ import {
   SUPPORTED_VIDEO_DURATIONS,
   SUPPORTED_VIDEO_RESOLUTIONS,
   VideoTaskManager,
+  isClearedTaskResult,
   type VideoTaskResult,
   type VideoTaskState,
 } from './video-core.ts'
@@ -48,6 +49,7 @@ interface VideoToolValue {
   resolution?: string
   attachment?: { attachmentId: string; name: string; bytes: number }
   error?: string
+  cleared?: true
 }
 
 /** Model-facing summary text; carries the full file attachment reference when done. */
@@ -67,7 +69,9 @@ function renderTaskText(result: VideoTaskResult): string {
   if (result.state === 'pending' || result.state === 'downloading') {
     lines.push('Still processing upstream: call grok_video_status later (one poll per call).')
   }
-  if (result.state === 'interrupted') {
+  if (isClearedTaskResult(result)) {
+    lines.push('Cleared locally: this task is no longer resumable from the local list. Do NOT call grok_video_resume for it again.')
+  } else if (result.state === 'interrupted') {
     lines.push('Interrupted locally: call grok_video_resume to retry the check/download.')
   }
   if (result.state === 'submission-unknown') {
@@ -95,6 +99,7 @@ function valueFromResult(result: VideoTaskResult): VideoToolValue {
   if (result.resolution !== undefined) value.resolution = result.resolution
   if (result.attachment !== undefined) value.attachment = result.attachment
   if (result.error !== undefined) value.error = result.error
+  if (result.cleared === true) value.cleared = true
   return value
 }
 
@@ -127,6 +132,7 @@ function taskResultFromValue(value: unknown): VideoTaskResult | undefined {
     }
   }
   if (typeof record.error === 'string') result.error = record.error
+  if (record.cleared === true) result.cleared = true
   return result
 }
 
@@ -139,7 +145,9 @@ function renderOutput(_args: unknown, raw: unknown): ContentBlock[] {
   const value = raw as unknown as VideoToolValue | undefined
   const blocks: ContentBlock[] = [{ type: 'text', text: String(value?.text ?? '') }]
   const task = taskResultFromValue(value)
-  if (task?.attachment !== undefined) blocks.push({ type: 'file', attachment: task.attachment })
+  if (task?.attachment !== undefined && !isClearedTaskResult(task)) {
+    blocks.push({ type: 'file', attachment: task.attachment })
+  }
   return blocks
 }
 
@@ -166,6 +174,7 @@ const OUTPUT_SCHEMA = {
       },
     },
     error: { type: 'string' },
+    cleared: { type: 'boolean', const: true },
   },
 } as const
 

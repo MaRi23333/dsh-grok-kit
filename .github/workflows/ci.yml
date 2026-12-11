@@ -68,10 +68,13 @@ jobs:
         with:
           version: 11.21.0
 
-      - name: Isolated pack-install smoke
-        run: |
-          npm install -g @deepseek-ai/dsh@0.2.0-rc.2
-          node scripts/pack-install-smoke.mjs
+      - name: Isolated pack-install smoke (DSH 0.2.2-rc.5)
+        run: node scripts/pack-install-smoke.mjs 0.2.2-rc.5
+      - name: Isolated pack-install smoke (DSH 0.2.3-alpha.4)
+        run: node scripts/pack-install-smoke.mjs 0.2.3-alpha.4
 
-      - name: Host compat probe (dsh-llm-pi-ai 0.2.0-rc.2)
-        run: node scripts/verify-host-compat.mjs 0.2.0-rc.2
+      # The newest release of each supported host line, each with its pi-ai pin.
+      - name: Host compat probe (dsh-llm-pi-ai 0.2.2-rc.5 / pi-ai 1.8.0)
+        run: node scripts/verify-host-compat.mjs 0.2.2-rc.5
+      - name: Host compat probe (dsh-llm-pi-ai 0.2.3-alpha.4 / pi-ai 1.8.0)
+        run: node scripts/verify-host-compat.mjs 0.2.3-alpha.4

@@ -7,6 +7,7 @@ import {
   ALLOWED_VIDEO_DOWNLOAD_HOSTS,
   VideoTaskManager,
   XAI_VIDEO_GENERATIONS_URL,
+  isClearedTaskResult,
   isAllowedVideoDownloadUrl,
   type VideoCapabilityEvent,
 } from '../src/video-core.ts'
@@ -26,6 +27,12 @@ const PNG_REF = JSON.stringify({
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
 }
 
 interface FetchHandlers {
@@ -245,7 +252,7 @@ describe('generate', () => {
     const result = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
     expect(result.state).toBe('pending')
     expect(seen).toEqual(['Bearer tok1', 'Bearer tok2'])
-    expect(harness.refresh).toHaveBeenCalledWith('tok1', harness.fetchMock.mock.calls[0][1]?.signal)
+    expect(harness.refresh).toHaveBeenCalledWith('tok1', harness.fetchMock.mock.calls[0][1]?.signal, 'acc-a')
   })
 
   it.each(['deadline', 'dispose', 'caller'])('settles stalled credential resolution on %s without submitting', async mode => {
@@ -899,19 +906,24 @@ describe('dispose and restart', () => {
     const { taskId } = await submitHarness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
     await submitHarness.manager.dispose()
 
+    const downloadEntered = deferred()
     const hanging = makeHarness({
       storePath,
       fetchMock: routeFetch({
         poll: () => json({ status: 'done', video: { url: 'https://vidgen.x.ai/v.mp4' } }),
         download: init => new Promise<Response>((_resolvePromise, rejectPromise) => {
-          init?.signal?.addEventListener('abort', () => rejectPromise((init.signal as AbortSignal).reason))
+          const signal = init?.signal
+          signal?.throwIfAborted()
+          signal?.addEventListener('abort', () => rejectPromise(signal.reason), { once: true })
+          downloadEntered.resolve()
         }),
       }),
     })
     const inFlight = hanging.manager.status(taskId)
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
+    const cancelled = expect(inFlight).rejects.toThrow(/disposed/)
+    await downloadEntered.promise
     await hanging.manager.dispose()
-    await expect(inFlight).rejects.toThrow(/disposed/)
+    await cancelled
     await expect(hanging.manager.list()).rejects.toThrow(/disposed/)
 
     const restarted = makeHarness({
@@ -982,5 +994,534 @@ describe('maxVideoBytes bounds', () => {
     expect(() => makeHarness({ maxVideoBytes: MAX_VIDEO_MAX_BYTES })).not.toThrow()
     expect(() => makeHarness({ maxVideoBytes: MAX_VIDEO_MAX_BYTES + 1 })).toThrow(/maxVideoBytes/)
     expect(() => makeHarness({ maxVideoBytes: 0 })).toThrow(/maxVideoBytes/)
+  })
+})
+
+describe('clear', () => {
+  const ISO = '2026-01-02T03:04:05.000Z'
+  const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  function writeStore(storePath: string, rows: ReadonlyArray<{ identity: string; id: number; state: string }>): Promise<void> {
+    const tasks = rows.map(({ identity, id, state }) => ({
+      taskId: uuid(id), identity, state, model: 'grok-imagine-video-1.5',
+      createdAt: ISO, updatedAt: ISO, prompt: 'animate',
+    }))
+    return writeFile(storePath, `${JSON.stringify({ version: 1, tasks }, null, 2)}\n`)
+  }
+
+  it('removes only finished tasks of the current identity and keeps the rest', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-a', id: 2, state: 'pending' },
+      { identity: 'acc-a', id: 3, state: 'failed' },
+      { identity: 'acc-b', id: 9, state: 'done' },
+    ])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const removed = await harness.manager.clear('done')
+    expect(removed).toBe(1)
+    const list = await harness.manager.list()
+    expect(list.map(task => task.taskId).sort()).toEqual([uuid(2), uuid(3)])
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string; state: string }> }
+    // Finished rows are archived in place, not deleted: the immutable MP4
+    // attachment stays reachable for existing session cards.
+    const mine = doc.tasks.filter(task => task.identity === 'acc-a')
+    expect(mine.map(task => task.state).sort()).toEqual(['done', 'failed', 'pending'])
+    expect(mine.find(task => task.state === 'done')).toMatchObject({ archived: true })
+    expect(doc.tasks.some(task => task.identity === 'acc-b' && task.state === 'done')).toBe(true)
+    // A second clear does not re-count already archived rows.
+    expect(await harness.manager.clear('done')).toBe(0)
+  })
+
+  it('clears every task of the current identity when scope is all', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-a', id: 2, state: 'interrupted' },
+      { identity: 'acc-a', id: 3, state: 'pending' },
+      { identity: 'acc-b', id: 9, state: 'done' },
+    ])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const removed = await harness.manager.clear('all')
+    expect(removed).toBe(3)
+    expect(await harness.manager.list()).toEqual([])
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string }> }
+    expect(doc.tasks.filter(task => task.identity === 'acc-a')).toHaveLength(0)
+    expect(doc.tasks.some(task => task.identity === 'acc-b')).toBe(true)
+  })
+
+  it('returns zero when nothing matches and leaves the store untouched', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [{ identity: 'acc-a', id: 1, state: 'pending' }])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect(await harness.manager.clear('done')).toBe(0)
+    expect((await harness.manager.list()).map(task => task.taskId)).toEqual([uuid(1)])
+  })
+
+  it('fails closed without a stable identity', async () => {
+    const harness = makeHarness({ storePath: await newStorePath(), identity: async () => undefined })
+    await expect(harness.manager.clear('done')).rejects.toThrow(/identity/)
+  })
+
+  it('keeps archived finished tasks downloadable through listForDownload with the attachment mapping', async () => {
+    const storePath = await newStorePath()
+    const attachment = { attachmentId: `sha256:${'c'.repeat(64)}`, name: 'grok-video-12345678.mp4', bytes: MP4.byteLength }
+    await writeFile(storePath, `${JSON.stringify({
+      version: 1,
+      tasks: [{
+        taskId: uuid(1), identity: 'acc-a', state: 'done', model: 'grok-imagine-video-1.5',
+        createdAt: ISO, updatedAt: ISO, prompt: 'animate', attachment,
+      }],
+    }, null, 2)}\n`)
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    await harness.manager.clear('done')
+    // Hidden from the maintenance panel...
+    expect(await harness.manager.list()).toEqual([])
+    // ...but the file route's listing still resolves the retained attachment.
+    const downloadable = await harness.manager.listForDownload()
+    expect(downloadable).toHaveLength(1)
+    expect(downloadable[0]).toMatchObject({ taskId: uuid(1), state: 'done', attachment })
+    expect('archived' in downloadable[0]).toBe(false)
+  })
+
+  it('binds clear to the captured identity and never mutates the new account after an OAuth switch', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-b', id: 9, state: 'pending' },
+    ])
+    let current = 'acc-a'
+    const harness = makeHarness({ storePath, identity: async () => current })
+    // The route captured acc-a; OAuth switches to acc-b before the manager
+    // acquires the lock, so the lock-time check must abort the mutation.
+    current = 'acc-b'
+    await expect(harness.manager.clear('all', 'acc-a')).rejects.toThrow(/identity changed/)
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string }> }
+    expect(doc.tasks.map(task => task.identity).sort()).toEqual(['acc-a', 'acc-b'])
+    // The same captured identity still works when the account is unchanged.
+    current = 'acc-a'
+    expect(await harness.manager.clear('all', 'acc-a')).toBe(1)
+    const after = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ identity: string }> }
+    expect(after.tasks.map(task => task.identity)).toEqual(['acc-b'])
+  })
+
+  it('suppresses late in-flight writes after clear(all) without cancelling the upstream work', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    expect(submitted.state).toBe('pending')
+
+    let resolvePoll!: (response: Response) => void
+    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return new Response(MP4, { status: 200 })
+    })
+
+    // A status poll is already waiting on the upstream when the user clears all.
+    const inFlight = harness.manager.status(submitted.taskId)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+
+    // The delayed pending response lands: its persistRecord must be dropped
+    // instead of resurrecting the cleared row (the upstream call was not aborted).
+    resolvePoll(json({ status: 'pending' }))
+    const late = await inFlight
+    expect(late.taskId).toBe(submitted.taskId)
+    expect(isClearedTaskResult(late)).toBe(true)
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+
+    // A restarted manager cannot find or resume the cleared task either.
+    const restarted = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect(await restarted.manager.list()).toEqual([])
+    await expect(restarted.manager.status(submitted.taskId)).rejects.toThrow(/unknown video task/)
+  })
+
+  it.each(['first submission', '401 retry'])('does not dispatch a %s if another manager already cleared its row', async step => {
+    const storePath = await newStorePath()
+    const beforeDispatch = deferred()
+    const resumeDispatch = deferred()
+    async function pause() {
+      beforeDispatch.resolve()
+      await resumeDispatch.promise
+    }
+    const firstRequest = step === 'first submission'
+    const submitter = makeHarness({
+      storePath,
+      fetchMock: routeFetch({ submit: () => firstRequest ? json({ request_id: 'should-not-send' }) : json({}, 401) }),
+      refresh: async () => { await pause(); return 'fresh-token' },
+    })
+    if (firstRequest) {
+      const internal = submitter.manager as unknown as {
+        persistRecord: (identity: string, record: unknown, mode?: string) => Promise<unknown>
+      }
+      const persist = internal.persistRecord.bind(submitter.manager)
+      vi.spyOn(internal, 'persistRecord').mockImplementation(async (identity, record, mode) => {
+        const result = await persist(identity, record, mode)
+        if (mode === 'create') await pause()
+        return result
+      })
+    }
+    const clearing = makeHarness({ storePath })
+    const generating = submitter.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    await beforeDispatch.promise
+    try {
+      expect(await clearing.manager.clear('all')).toBe(1)
+    } finally {
+      resumeDispatch.resolve()
+    }
+    expect(isClearedTaskResult(await generating)).toBe(true)
+    expect(submitter.fetchMock).toHaveBeenCalledTimes(firstRequest ? 0 : 1)
+    expect(await clearing.manager.list()).toEqual([])
+  })
+
+  it('lets clear complete while a dispatched submission waits for its response', async () => {
+    const storePath = await newStorePath()
+    const started = deferred()
+    const finish = deferred<Response>()
+    const submitter = makeHarness({ storePath, fetchMock: routeFetch({
+      submit: () => { started.resolve(); return finish.promise },
+    }) })
+    const clearing = makeHarness({ storePath })
+    const generating = submitter.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    await started.promise
+    try {
+      expect(await clearing.manager.clear('all')).toBe(1)
+    } finally {
+      finish.resolve(json({ request_id: 'req-late' }))
+    }
+    expect(isClearedTaskResult(await generating)).toBe(true)
+    expect(await clearing.manager.list()).toEqual([])
+  })
+
+  it('keeps a verified saved video downloadable when another manager saw the remote URL expire', async () => {
+    const storePath = await newStorePath()
+    const expired = makeHarness({ storePath, fetchMock: routeFetch({ poll: () => json({ status: 'expired' }) }) })
+    const enteredSave = deferred()
+    const finishSave = deferred()
+    const saveFileStream = saver()
+    const save = saveFileStream.getMockImplementation()!
+    saveFileStream.mockImplementation(async input => {
+      const attachment = await save(input)
+      enteredSave.resolve()
+      await finishSave.promise
+      return attachment
+    })
+    const downloader = makeHarness({ storePath, saveFileStream, fetchMock: routeFetch({
+      poll: () => json({ status: 'done', video: { url: 'https://vidgen.x.ai/v.mp4' } }),
+    }) })
+    const { taskId } = await downloader.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    const completing = downloader.manager.status(taskId)
+    await enteredSave.promise
+    try {
+      expect(await expired.manager.status(taskId)).toMatchObject({ state: 'failed', error: 'video generation expired' })
+    } finally {
+      finishSave.resolve()
+    }
+    const completed = await completing
+    expect(completed).toMatchObject({ state: 'done', attachment: { bytes: MP4.byteLength } })
+    expect(await expired.manager.listForDownload()).toEqual([completed])
+    expect(await expired.manager.status(taskId)).toEqual(completed)
+    expect(expired.fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the markInterruptedQuietly cleanup write when a rejected poll lands after clear(all)', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+
+    let rejectPoll!: (error: Error) => void
+    const pollOnce = vi.fn(() => new Promise<Response>((_resolve, reject) => { rejectPoll = reject }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return new Response(MP4, { status: 200 })
+    })
+
+    // Prove the cancellation branch (not the regular pending write-back) runs.
+    const interruptedSpy = vi.spyOn(
+      harness.manager as unknown as {
+        markInterruptedQuietly: (...args: unknown[]) => Promise<void>
+      },
+      'markInterruptedQuietly',
+    )
+    const controller = new AbortController()
+    const inFlight = harness.manager.status(submitted.taskId, controller.signal)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+    controller.abort(new Error('client disconnected'))
+    // A rejected poll plus an aborted waiter is what triggers the
+    // markInterruptedQuietly cancellation path inside runStatus.
+    rejectPoll(new Error('network reset'))
+    await expect(inFlight).rejects.toThrow(/client disconnected/)
+    expect(interruptedSpy).toHaveBeenCalledTimes(1)
+    await interruptedSpy.mock.results[0]!.value
+
+    // Its persistRecord was suppressed by the cleared-task guard: no resurrected row.
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+  })
+
+  it('never fetches or orphans the finished MP4 when clear(all) lands before the download', async () => {
+    const storePath = await newStorePath()
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+
+    let resolvePoll!: (response: Response) => void
+    const pollOnce = vi.fn(() => new Promise<Response>(resolve => { resolvePoll = resolve }))
+    const downloadOnce = vi.fn(async () => new Response(MP4, { status: 200 }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) return pollOnce()
+      return downloadOnce()
+    })
+
+    // The poll is on the wire when the user clears all; the done response
+    // (with an allowlisted download URL) only arrives afterwards.
+    const inFlight = harness.manager.status(submitted.taskId)
+    await vi.waitFor(() => expect(pollOnce).toHaveBeenCalledTimes(1))
+    expect(await harness.manager.clear('all')).toBe(1)
+    resolvePoll(json({ status: 'done', video: { url: 'https://vidgen.x.ai/xai-vidgen-bucket/v.mp4' } }))
+
+    const late = await inFlight
+    expect(late.state).toBe('interrupted')
+    expect(late.attachment).toBeUndefined()
+    // No token-free fetch and no attachment write: no orphan blob can exist.
+    expect(downloadOnce).not.toHaveBeenCalled()
+    expect(harness.saveFileStream).not.toHaveBeenCalled()
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+  })
+
+  it('does not resurrect a row when an update passed the fast path but queued behind clear(all)', async () => {
+    const storePath = await newStorePath()
+    const writer = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await writer.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    const stored = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<Record<string, unknown>> }
+    const record = stored.tasks[0]!
+
+    // Pause the update before it takes the lock, after its outer tombstone
+    // check. clear(all) then wins the lock; the queued update must re-check
+    // row existence under the lock instead of blindly upserting it.
+    let releasePath!: (path: string) => void
+    const pathReady = new Promise<string>(resolve => { releasePath = resolve })
+    const internal = writer.manager as unknown as {
+      storeFileFor: (identity: string) => Promise<string>
+      persistRecord: (identity: string, record: Record<string, unknown>, mode?: 'create' | 'update') => Promise<{ written: boolean; current?: Record<string, unknown> }>
+    }
+    const original = internal.storeFileFor.bind(writer.manager)
+    let first = true
+    vi.spyOn(internal, 'storeFileFor').mockImplementation(async identity => {
+      if (first) {
+        first = false
+        return pathReady
+      }
+      return original(identity)
+    })
+    const clearer = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const queued = internal.persistRecord('acc-a', { ...record, state: 'pending' })
+    await vi.waitFor(() => expect(first).toBe(false))
+    expect(await clearer.manager.clear('all')).toBe(1)
+    releasePath(storePath)
+    await expect(queued).resolves.toMatchObject({ written: false })
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+    expect(submitted.taskId).toBe(record.taskId)
+  })
+
+  it('does not save the MP4 when another manager clears while the token-free GET is in flight', async () => {
+    const storePath = await newStorePath()
+    const clearer = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    let finishDownload!: (response: Response) => void
+    const downloadOnce = vi.fn(() => new Promise<Response>(resolve => { finishDownload = resolve }))
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) {
+        return json({ status: 'done', video: { url: 'https://vidgen.x.ai/xai-vidgen-bucket/v.mp4' } })
+      }
+      return downloadOnce()
+    })
+    const inFlight = harness.manager.status(submitted.taskId)
+    await vi.waitFor(() => expect(downloadOnce).toHaveBeenCalledTimes(1))
+    expect(await clearer.manager.clear('all')).toBe(1)
+    finishDownload(new Response(MP4, { status: 200 }))
+    const late = await inFlight
+    expect(isClearedTaskResult(late)).toBe(true)
+    expect(late.attachment).toBeUndefined()
+    expect(harness.saveFileStream).not.toHaveBeenCalled()
+    expect((await harness.manager.listForDownload())).toEqual([])
+  })
+
+  it('aborts a local attachment save when clear(all) lands before it commits', async () => {
+    const storePath = await newStorePath()
+    let saveStarted!: () => void
+    const started = new Promise<void>(resolve => { saveStarted = resolve })
+    const saveFileStream = Object.assign(vi.fn((input: { data: AsyncIterable<Uint8Array>; name?: string; signal?: AbortSignal }) => {
+      saveStarted()
+      return new Promise<never>((_resolve, reject) => {
+        input.signal?.addEventListener('abort', () => reject(input.signal?.reason), { once: true })
+      })
+    }), { chunks: 0 })
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a', saveFileStream })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) {
+        return json({ status: 'done', video: { url: 'https://vidgen.x.ai/xai-vidgen-bucket/v.mp4' } })
+      }
+      return new Response(MP4, { status: 200 })
+    })
+    const inFlight = harness.manager.status(submitted.taskId)
+    await started
+    expect(await harness.manager.clear('all')).toBe(1)
+    const late = await inFlight
+    expect(isClearedTaskResult(late)).toBe(true)
+    expect(late.attachment).toBeUndefined()
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: unknown[] }
+    expect(doc.tasks).toEqual([])
+  })
+
+  it('strips a committed attachment from the result when another manager clears before final persistence', async () => {
+    const storePath = await newStorePath()
+    const clearer = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const saveFileStream = Object.assign(vi.fn(async (input: { data: AsyncIterable<Uint8Array>; name?: string }) => {
+      for await (const _chunk of input.data) { /* consume like the real store */ }
+      // The saver ignores the local abort signal and commits just before the
+      // other manager removes the row. Final persistence must fail closed.
+      await clearer.manager.clear('all')
+      return { attachmentId: `sha256:${'d'.repeat(64)}`, name: input.name ?? 'v.mp4', bytes: MP4.byteLength }
+    }), { chunks: 0 })
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a', saveFileStream })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    harness.fetchMock.mockImplementation(async (input: unknown) => {
+      const url = String(input)
+      if (url.startsWith('https://api.x.ai/v1/videos/')) {
+        return json({ status: 'done', video: { url: 'https://vidgen.x.ai/xai-vidgen-bucket/v.mp4' } })
+      }
+      return new Response(MP4, { status: 200 })
+    })
+    const late = await harness.manager.status(submitted.taskId)
+    expect(isClearedTaskResult(late)).toBe(true)
+    expect(late.attachment).toBeUndefined()
+    expect(saveFileStream).toHaveBeenCalledTimes(1)
+    expect((await harness.manager.listForDownload())).toEqual([])
+  })
+
+  it('rejects an invalid runtime clear scope without touching the store', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [{ identity: 'acc-a', id: 1, state: 'pending' }])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    await expect(harness.manager.clear('finished' as 'done')).rejects.toThrow(/scope must be/)
+    expect((await harness.manager.list()).map(task => task.taskId)).toEqual([uuid(1)])
+  })
+
+  it('evicts archived rows before an older active paid task at the retention cap', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'pending' },
+      ...Array.from({ length: 49 }, (_, index) => ({ identity: 'acc-a', id: index + 2, state: 'done' })),
+    ])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect(await harness.manager.clear('done')).toBe(49)
+    expect((await harness.manager.list()).map(task => task.taskId)).toEqual([uuid(1)])
+    await harness.manager.generate({ prompt: 'new', image: PNG_DATA_URI })
+    const visible = await harness.manager.list()
+    expect(visible.map(task => task.taskId)).toContain(uuid(1))
+    expect(visible).toHaveLength(2)
+    const doc = JSON.parse(await readFile(storePath, 'utf8')) as { tasks: Array<{ taskId: string; archived?: boolean }> }
+    expect(doc.tasks).toHaveLength(50)
+    expect(doc.tasks.filter(task => task.archived === true)).toHaveLength(48)
+  })
+
+  it('always retains a new billing placeholder even when the clock moves behind existing rows', async () => {
+    const storePath = await newStorePath()
+    const tasks = Array.from({ length: 50 }, (_, index) => ({
+      taskId: uuid(index + 1), identity: 'acc-a', state: 'pending', model: 'grok-imagine-video-1.5',
+      createdAt: '2999-01-01T00:00:00.000Z', updatedAt: '2999-01-01T00:00:00.000Z', prompt: 'future',
+    }))
+    await writeFile(storePath, `${JSON.stringify({ version: 1, tasks }, null, 2)}\n`)
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const submitted = await harness.manager.generate({ prompt: 'p', image: PNG_DATA_URI })
+    const listed = await harness.manager.list()
+    expect(listed).toHaveLength(50)
+    expect(listed.map(task => task.taskId)).toContain(submitted.taskId)
+    expect(harness.fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not let a stale concurrent pending update un-archive a finished task or erase its attachment', async () => {
+    const storePath = await newStorePath()
+    const attachment = { attachmentId: `sha256:${'e'.repeat(64)}`, name: 'v.mp4', bytes: MP4.byteLength }
+    await writeFile(storePath, `${JSON.stringify({
+      version: 1,
+      tasks: [{
+        taskId: uuid(1), identity: 'acc-a', state: 'done', model: 'grok-imagine-video-1.5',
+        createdAt: ISO, updatedAt: ISO, prompt: 'animate', attachment,
+      }],
+    }, null, 2)}\n`)
+    const clearer = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect(await clearer.manager.clear('done')).toBe(1)
+    const staleWriter = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const internal = staleWriter.manager as unknown as {
+      persistRecord: (identity: string, record: Record<string, unknown>) => Promise<{ written: boolean; current?: { state: string; archived?: boolean; attachment?: unknown } }>
+    }
+    const persisted = await internal.persistRecord('acc-a', {
+      taskId: uuid(1), identity: 'acc-a', state: 'pending', model: 'grok-imagine-video-1.5',
+      createdAt: ISO, updatedAt: '2999-01-01T00:00:00.000Z', prompt: 'animate',
+    })
+    expect(persisted.written).toBe(false)
+    expect(persisted.current).toMatchObject({ state: 'done', archived: true, attachment })
+    expect(await staleWriter.manager.list()).toEqual([])
+    expect((await staleWriter.manager.listForDownload())[0]).toMatchObject({ state: 'done', attachment })
+  })
+
+  it('keeps the first terminal attachment mapping when a second manager also reports done', async () => {
+    const storePath = await newStorePath()
+    const first = { attachmentId: `sha256:${'f'.repeat(64)}`, name: 'first.mp4', bytes: MP4.byteLength }
+    const second = { attachmentId: `sha256:${'1'.repeat(64)}`, name: 'second.mp4', bytes: MP4.byteLength }
+    await writeFile(storePath, `${JSON.stringify({
+      version: 1,
+      tasks: [{
+        taskId: uuid(1), identity: 'acc-a', state: 'done', model: 'grok-imagine-video-1.5',
+        createdAt: ISO, updatedAt: ISO, prompt: 'animate', attachment: first,
+      }],
+    }, null, 2)}\n`)
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    const internal = harness.manager as unknown as {
+      persistRecord: (identity: string, record: Record<string, unknown>) => Promise<{ written: boolean; current?: { attachment?: unknown } }>
+    }
+    const persisted = await internal.persistRecord('acc-a', {
+      taskId: uuid(1), identity: 'acc-a', state: 'done', model: 'grok-imagine-video-1.5',
+      createdAt: ISO, updatedAt: '2999-01-01T00:00:00.000Z', prompt: 'animate', attachment: second,
+    })
+    expect(persisted.written).toBe(false)
+    expect(persisted.current?.attachment).toEqual(first)
+    expect((await harness.manager.listForDownload())[0]?.attachment).toEqual(first)
+  })
+
+  it('fails closed when the active account differs from the route-captured partition', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-b', id: 9, state: 'done' },
+    ])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-b' })
+    // The route captured A; the active account is B when the manager checks.
+    // Supplying A must read A's partition and fail closed, never return B's row.
+    await expect(harness.manager.list('acc-a')).rejects.toThrow(/identity changed/)
+    await expect(harness.manager.listForDownload('acc-a')).rejects.toThrow(/identity changed/)
+  })
+
+  it('reads only the captured A partition when the active account ends back on A', async () => {
+    const storePath = await newStorePath()
+    await writeStore(storePath, [
+      { identity: 'acc-a', id: 1, state: 'done' },
+      { identity: 'acc-b', id: 9, state: 'done' },
+    ])
+    const harness = makeHarness({ storePath, identity: async () => 'acc-a' })
+    expect((await harness.manager.list('acc-a')).map(task => task.taskId)).toEqual([uuid(1)])
+    expect((await harness.manager.listForDownload('acc-a')).map(task => task.taskId)).toEqual([uuid(1)])
   })
 })

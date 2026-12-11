@@ -68,6 +68,8 @@ export const VIDEO_DOWNLOAD_TIMEOUT_MS = 300_000
 const MAX_STORE_BYTES = 2 * 1024 * 1024
 /** Retention: the newest tasks survive, older records are pruned on write. */
 const MAX_STORE_TASKS = 50
+/** Bound the in-memory set of cleared task keys; oldest entries expire first. */
+const MAX_CLEARED_TASK_KEYS = 1_000
 /** Bounded JSON body read for submission/status responses. */
 const MAX_JSON_RESPONSE_BYTES = 256 * 1024
 const MAX_PROMPT_CHARS = 4000
@@ -81,6 +83,31 @@ export type VideoTaskState = 'pending' | 'downloading' | 'done' | 'failed' | 'in
 
 const VIDEO_TASK_STATES: readonly VideoTaskState[] = ['pending', 'downloading', 'done', 'failed', 'interrupted', 'submission-unknown']
 
+/**
+ * Thrown when the stable OAuth identity changes during an operation.
+ * Web routes classify it as HTTP 403 instead of a generic 500; task code
+ * only relies on it being an Error carrying the stable identity message.
+ */
+export class VideoIdentityConflictError extends Error {
+  constructor(message = 'video task identity changed during the operation; aborted to keep accounts isolated') {
+    super(message)
+    this.name = 'VideoIdentityConflictError'
+  }
+}
+
+/**
+ * Stable error marker for a late operation whose task was removed by
+ * clear('all'). The result is intentionally NOT resumable from the local list
+ * (the row is gone), even though the upstream generation was not cancelled.
+ * Compare with {@link isClearedTaskResult} instead of matching the text by hand.
+ */
+export const CLEARED_TASK_MESSAGE = 'task was cleared locally; it can no longer be resumed from the local list, and the remote generation was not cancelled'
+
+/** True when a late operation lost its local row to clear('all'). */
+export function isClearedTaskResult(result: VideoTaskResult): boolean {
+  return result.cleared === true
+}
+
 /** Safe-to-JSON task summary: no tokens, no remote URLs, no request ids. */
 export interface VideoTaskResult {
   taskId: string
@@ -93,12 +120,25 @@ export interface VideoTaskResult {
   resolution?: string
   attachment?: FileAttachmentRef
   error?: string
+  /** Late operation lost its local row to clear('all'); never resumable. */
+  cleared?: true
 }
 
 /** Persisted record: the public result plus the identity partition and the internal remote handle. */
 interface VideoTaskRecord extends VideoTaskResult {
   identity: string
   requestId?: string
+  /**
+   * Hidden from the panel by `clear('done')`. The immutable attachment is kept
+   * and session cards still download it, so the mapping is archived, not deleted.
+   */
+  archived?: boolean
+}
+
+interface PersistResult {
+  written: boolean
+  /** Authoritative disk row when a stale write was suppressed. */
+  current?: VideoTaskRecord
 }
 
 export interface VideoCapabilityEvent {
@@ -189,6 +229,7 @@ function sanitizeRecord(value: unknown): VideoTaskRecord | undefined {
   }
   const error = boundedString(value.error, MAX_ERROR_CHARS)
   if (error !== undefined) record.error = error
+  if (value.archived === true) record.archived = true
   return record
 }
 
@@ -445,6 +486,21 @@ export class VideoTaskManager {
     waiters: number
     settled: boolean
   }>()
+  /**
+   * Tasks removed by `clear('all')` in this process: a poll/resume already
+   * waiting on the upstream must not resurrect a cleared row when it lands.
+   * Only local writes are suppressed — the remote generation is never cancelled.
+   * This is an in-process guard, not a cross-process tombstone: production
+   * assembles one manager per process with per-identity store files, and a
+   * restarted process has no in-memory polls whose late writes could land.
+   * Brand-new submissions get fresh UUIDs, so a clear that runs before their
+   * placeholder row is filed simply has nothing to remember for them.
+   * Restart empties it, which is safe because in-memory polls die with the
+   * process and a manual resume of a deleted row fails as an unknown task.
+   */
+  private readonly clearedTasks = new Set<string>()
+  /** Local token-free MP4 transfers that clear('all') may stop before commit. */
+  private readonly localTransfers = new Map<string, AbortController>()
   private disposed = false
 
   constructor(options: VideoTaskManagerOptions) {
@@ -525,7 +581,7 @@ export class VideoTaskManager {
     const timed = withTimeout([signal, this.disposeController.signal], VIDEO_SUBMIT_TIMEOUT_MS, 'video submission')
     try {
       // getAuth may continue a shared credential rotation; stop waiting without cancelling it.
-      const access = await waitForOperation(this.options.tokens.resolve(timed.signal), timed.signal)
+      const access = await waitForOperation(this.options.tokens.resolve(timed.signal, identity), timed.signal)
       if (typeof access !== 'string' || access.length === 0) {
         throw new Error('grok_video_generate requires a SuperGrok/X OAuth sign-in (Settings → xAI Grok)')
       }
@@ -558,27 +614,31 @@ export class VideoTaskManager {
       }
       // Billing-context placeholder written BEFORE the POST: every later outcome
       // updates this same task, so an unknown/cancelled submission is never lost
-      // and never silently retried.
+      // and never silently retried. This is the only 'create' write; every later
+      // write for this id is an update that must find the row still present.
       await this.assertIdentity(identity)
-      await this.persistRecord(identity, base)
+      const created = await this.persistRecord(identity, base, 'create')
+      if (!created.written) {
+        throw new Error('video task placeholder could not be persisted; submission was not started')
+      }
       const update = async (patch: Partial<VideoTaskRecord> & Pick<VideoTaskRecord, 'state'>): Promise<VideoTaskResult> => {
         const record: VideoTaskRecord = { ...base, ...patch, updatedAt: now() }
         // The pre-submit uncertainty is no longer an error once xAI accepted an id.
         if (record.state === 'pending') delete record.error
-        await this.assertIdentity(identity)
-        await this.persistRecord(identity, record)
-        return toResult(record)
+        return this.persistUpdate(identity, record)
       }
       try {
-        await this.assertIdentity(identity)
-        let response = await post(access)
+        let response = await this.dispatchSubmission(identity, base.taskId, timed.signal, () => post(access))
+        if (response === undefined) return this.clearedResult(base)
         if (response.status === 401 && this.options.tokens.refresh !== undefined) {
           // A 401 is an explicit rejection before generation starts, so exactly
           // one refreshed retry is safe; 403/429 must never be treated as token faults.
-          const refreshed = await this.options.tokens.refresh(access, timed.signal)
+          const refreshed = await this.options.tokens.refresh(access, timed.signal, identity)
           if (typeof refreshed === 'string' && refreshed.length > 0 && refreshed !== access) {
-            await this.assertIdentity(identity)
-            response = await post(refreshed)
+            await discardBody(response)
+            const retry = await this.dispatchSubmission(identity, base.taskId, timed.signal, () => post(refreshed))
+            if (retry === undefined) return this.clearedResult(base)
+            response = retry
           }
         }
         if (!response.ok) {
@@ -625,13 +685,13 @@ export class VideoTaskManager {
   }
 
   /** One status poll (concurrent calls for one task merge into a single poll/download). */
-  async status(taskId: string, signal?: AbortSignal): Promise<VideoTaskResult> {
+  async status(taskId: string, signal?: AbortSignal, expectedIdentity?: string): Promise<VideoTaskResult> {
     this.assertNotDisposed()
     const id = typeof taskId === 'string' ? taskId.trim() : ''
     if (id.length === 0 || id.length > 128) throw new Error('task_id must be a non-empty task id')
     // Identity resolves BEFORE the merge and keys it, so two accounts can never
     // share one in-flight poll or see each other's result.
-    const identity = await this.requireIdentity()
+    const identity = expectedIdentity ?? await this.requireIdentity()
     const key = `${identity}:${id}`
     signal?.throwIfAborted()
     let operation = this.polls.get(key)
@@ -661,22 +721,123 @@ export class VideoTaskManager {
   }
 
   /** Resume is the same single-poll continuation as status (frozen contract). */
-  async resume(taskId: string, signal?: AbortSignal): Promise<VideoTaskResult> {
-    return this.status(taskId, signal)
+  async resume(taskId: string, signal?: AbortSignal, expectedIdentity?: string): Promise<VideoTaskResult> {
+    return this.status(taskId, signal, expectedIdentity)
   }
 
   /** Local-only listing: reads the store, never the network. */
-  async list(): Promise<VideoTaskResult[]> {
+  async list(expectedIdentity?: string): Promise<VideoTaskResult[]> {
     this.assertNotDisposed()
-    const identity = await this.optionalIdentity()
+    const identity = expectedIdentity ?? await this.optionalIdentity()
     if (identity === undefined) return []
     const mine = await this.readRecordsFor(identity)
     // Re-check before handing results out: a mid-read account switch must not
     // surface another account's panel.
     await this.assertIdentity(identity)
     return mine
+      .filter(record => record.archived !== true)
       .map(toResult)
       .sort((a, b) => (a.createdAt === b.createdAt ? a.taskId.localeCompare(b.taskId) : b.createdAt.localeCompare(a.createdAt)))
+  }
+
+  /**
+   * Listing for the file-download route only: it also returns rows archived by
+   * `clear('done')`, because their immutable MP4 attachments are still
+   * referenced by existing session cards. It stays identity-partitioned and
+   * re-checked like {@link list}, and must never back the visible panel.
+   */
+  async listForDownload(expectedIdentity?: string): Promise<VideoTaskResult[]> {
+    this.assertNotDisposed()
+    const identity = expectedIdentity ?? await this.optionalIdentity()
+    if (identity === undefined) return []
+    const mine = await this.readRecordsFor(identity)
+    await this.assertIdentity(identity)
+    return mine.map(toResult)
+  }
+
+  /**
+   * Remove finished tasks (`scope: 'done'`) or every task of the signed-in
+   * identity (`scope: 'all'`) from the local store. Only this account's
+   * records are touched; the remote upstream is never contacted, and the
+   * retention/cancel semantics of in-flight tasks are unchanged — clearing
+   * `all` does not cancel a running generation or stop its billing.
+   *
+   * `done` archives the rows (panel-hidden but still downloadable); `all`
+   * deletes them and suppresses later writes from in-flight operations.
+   * Returns the number of records hidden or removed. Fails closed without a
+   * stable identity.
+   *
+   * @param expectedIdentity identity captured by the route before the call;
+   *   re-verified under the file lock before any mutation so an OAuth switch
+   *   mid-request can never delete the new account's records. Legacy callers
+   *   may omit it, in which case the identity is resolved here (fail closed).
+   */
+  async clear(scope: 'done' | 'all', expectedIdentity?: string): Promise<number> {
+    this.assertNotDisposed()
+    // Runtime guard for untyped/JS callers: an unknown scope must never fall
+    // through to the destructive 'all' branch and wipe in-flight tasks.
+    const runtimeScope: unknown = scope
+    if (runtimeScope !== 'done' && runtimeScope !== 'all') {
+      throw new TypeError(`clear scope must be 'done' or 'all', got ${JSON.stringify(runtimeScope)}`)
+    }
+    const identity = expectedIdentity ?? await this.requireIdentity()
+    const file = await this.storeFileFor(identity)
+    // withFileLock needs its parent directory to exist before the lock lands.
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    return withFileLock(file, async () => {
+      // Verify the captured identity under the lock BEFORE touching anything:
+      // if OAuth moved to another account while the request was in flight,
+      // abort wholesale rather than deleting that account's rows.
+      await this.assertIdentity(identity)
+      const all = await this.readAllRecords(file)
+      const others = all.filter(candidate => candidate.identity !== identity)
+      const mine = all.filter(candidate => candidate.identity === identity)
+      if (scope === 'done') {
+        // Attachments are immutable and session cards keep referencing them:
+        // hide finished rows from the panel via an archive flag instead of
+        // deleting the task-to-attachment mapping. updatedAt is intentionally
+        // left untouched so archived rows expire first under retention.
+        const archiving = new Set(
+          mine
+            .filter(candidate => candidate.state === 'done' && candidate.archived !== true)
+            .map(candidate => candidate.taskId),
+        )
+        if (archiving.size === 0) return 0
+        const kept = mine.map(candidate =>
+          archiving.has(candidate.taskId) ? { ...candidate, archived: true } : candidate)
+        const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: [...others, ...kept] }, null, 2)}\n`
+        if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
+          throw new Error(`video task store would exceed the ${String(MAX_STORE_BYTES)}-byte limit`)
+        }
+        await writeFileAtomic(file, serialized, {
+          mode: 0o600,
+          dirMode: 0o700,
+        })
+        return archiving.size
+      }
+      const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: others }, null, 2)}\n`
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
+        throw new Error(`video task store would exceed the ${String(MAX_STORE_BYTES)}-byte limit`)
+      }
+      await writeFileAtomic(file, serialized, {
+        mode: 0o600,
+        dirMode: 0o700,
+      })
+      // Stop only local media transfers, and only after the delete is durable:
+      // a failed clear must leave an otherwise healthy download running. The
+      // paid upstream generation is never cancelled.
+      for (const candidate of mine) {
+        this.localTransfers.get(this.clearedKey(identity, candidate.taskId))?.abort(
+          new Error('video task cleared locally'),
+        )
+      }
+      // Remember removed rows only AFTER the delete is durable: a failed write
+      // must not silently suppress the still-present task's later updates.
+      // A poll/resume already waiting upstream then cannot persist the row
+      // back when its response lands.
+      for (const candidate of mine) this.rememberCleared(identity, candidate.taskId)
+      return mine.length
+    }, { waitMs: 10_000 })
   }
 
   /**
@@ -710,11 +871,15 @@ export class VideoTaskManager {
     return identity
   }
 
-  /** Re-check the identity; a mid-operation account switch aborts the operation. */
+  /**
+   * Re-check the identity; a mid-operation account switch (including a sign-out
+   * that makes the active identity undefined) aborts the operation with a
+   * conflict error so Web routes can answer 403 instead of a generic 500.
+   */
   private async assertIdentity(expected: string): Promise<void> {
-    const current = await this.requireIdentity()
+    const current = await this.optionalIdentity()
     if (current !== expected) {
-      throw new Error('video task identity changed during the operation; aborted to keep accounts isolated')
+      throw new VideoIdentityConflictError()
     }
   }
 
@@ -773,20 +938,99 @@ export class VideoTaskManager {
       .filter((record): record is VideoTaskRecord => record !== undefined && record.identity === identity)
   }
 
-  /** Read-modify-write under the cross-process lock, with identity partitioning and retention. */
-  private async persistRecord(identity: string, record: VideoTaskRecord): Promise<void> {
+  /** Best-effort pre-save check for clears committed by another manager. */
+  private async taskRecordExists(identity: string, taskId: string): Promise<boolean> {
+    return (await this.readRecordsFor(identity)).some(record => record.taskId === taskId)
+  }
+
+  /** Order a paid dispatch against clear and retention, without waiting on xAI under the lock. */
+  private async dispatchSubmission(
+    identity: string,
+    taskId: string,
+    signal: AbortSignal,
+    post: () => Promise<Response>,
+  ): Promise<Response | undefined> {
+    const file = await this.storeFileFor(identity)
+    let response: Promise<Response> | undefined
+    try {
+      await withFileLock(file, async () => {
+        const records = await this.readAllRecords(file)
+        if (!records.some(record => record.identity === identity && record.taskId === taskId)) return
+        await this.assertIdentity(identity)
+        signal.throwIfAborted()
+        response = post()
+        // It can reject before the asynchronous lock release finishes.
+        void response.catch(() => {})
+      }, { waitMs: 10_000, signal })
+    } catch (error) {
+      // A failed lock release must not leave the already-dispatched response unread.
+      void response?.then(discardBody, () => {})
+      throw error
+    }
+    return response
+  }
+
+  /**
+   * Read-modify-write under the cross-process lock, with identity partitioning
+   * and retention. Returns whether the row was actually written.
+   *
+   * `create` is only used for the pre-submit placeholder of a brand-new task id;
+   * every later write is an `update`. For updates, the row must still exist on
+   * disk under the lock: if `clear('all')` removed it after this operation read
+   * its snapshot, the write is dropped instead of resurrecting the row. This
+   * in-lock existence test is the authoritative tombstone and works across
+   * processes, unlike the in-memory {@link clearedTasks} fast path.
+   */
+  private async persistRecord(
+    identity: string,
+    record: VideoTaskRecord,
+    mode: 'create' | 'update' = 'update',
+  ): Promise<PersistResult> {
+    // Fast path for rows removed in this process: skip the lock round-trip.
+    // It is only an optimization; the in-lock existence check below is the
+    // cross-process-safe guarantee against resurrection.
+    if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) return { written: false }
     const file = await this.storeFileFor(identity)
     // withFileLock needs its parent directory to exist before the lock lands.
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    let result: PersistResult = { written: false }
     await withFileLock(file, async () => {
+      // Re-check under the lock so a clear that landed while this write waited
+      // for the lock is still caught (the outer Set is per-process only).
+      if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) return
       const all = await this.readAllRecords(file)
       const others = all.filter(candidate => candidate.identity !== identity)
       const mine = all.filter(candidate => candidate.identity === identity)
+      const existing = mine.find(candidate => candidate.taskId === record.taskId)
+      if (mode === 'update' && existing === undefined) {
+        // The row was cleared or pruned after the operation started. Never
+        // re-insert it: a late poll must not bring a removed task back.
+        return
+      }
+      // Another poll may see an expired remote URL after this one saved a
+      // verified attachment. Prefer the saved result for the same request.
+      const completedSameRequest = record.state === 'done' && record.attachment !== undefined
+        && record.requestId !== undefined && record.requestId === existing?.requestId
+      if (existing !== undefined && (
+        existing.archived === true
+        || existing.state === 'done' || (existing.state === 'failed' && !completedSameRequest)
+      )) {
+        // A concurrent poll's older snapshot must not un-archive a finished
+        // row, regress a terminal state, or overwrite its attachment mapping.
+        result = { written: false, current: existing }
+        return
+      }
       const replaced = mine.filter(candidate => candidate.taskId !== record.taskId)
       // Stable sort ties must favor this write, not evict a just-submitted task.
       replaced.unshift(record)
       // A shared explicit storePath must not let one account evict another's tasks.
-      const newest = replaced.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, MAX_STORE_TASKS)
+      const newest = this.applyRetention(replaced)
+      if (mode === 'create' && !newest.some(candidate => candidate.taskId === record.taskId)) {
+        // A clock step backwards (or another process ahead of this clock) must
+        // never let the billing placeholder be evicted before its paid POST.
+        newest.pop()
+        newest.unshift(record)
+      }
       const pruned = [...others, ...newest]
       const serialized = `${JSON.stringify({ version: STORE_VERSION, tasks: pruned }, null, 2)}\n`
       if (Buffer.byteLength(serialized, 'utf8') > MAX_STORE_BYTES) {
@@ -796,7 +1040,48 @@ export class VideoTaskManager {
         mode: 0o600,
         dirMode: 0o700,
       })
+      result = { written: true, current: record }
     }, { waitMs: 10_000 })
+    return result
+  }
+
+  /**
+   * Retention to {@link MAX_STORE_TASKS} rows. Active (visible) rows keep their
+   * slots first; archived (Clear-finished) rows fill only the remaining budget
+   * and are evicted before any active row, so hiding finished tasks can never
+   * push out a still-pollable paid task. Within each group the newest updatedAt
+   * wins, preserving the previous ordering for the all-active case.
+   */
+  private applyRetention(rows: VideoTaskRecord[]): VideoTaskRecord[] {
+    const byDate = (a: VideoTaskRecord, b: VideoTaskRecord): number =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    const active = rows.filter(row => row.archived !== true).sort(byDate)
+    const archived = rows.filter(row => row.archived === true).sort(byDate)
+    const keptActive = active.slice(0, MAX_STORE_TASKS)
+    const keptArchived = archived.slice(0, Math.max(0, MAX_STORE_TASKS - keptActive.length))
+    return [...keptActive, ...keptArchived]
+  }
+
+  /** Persist a state transition and never report success for a removed row. */
+  private async persistUpdate(identity: string, record: VideoTaskRecord): Promise<VideoTaskResult> {
+    await this.assertIdentity(identity)
+    const persisted = await this.persistRecord(identity, record)
+    if (persisted.written) return toResult(record)
+    return persisted.current === undefined ? this.clearedResult(record) : toResult(persisted.current)
+  }
+
+  private clearedResult(record: VideoTaskRecord): VideoTaskResult {
+    const result = toResult({
+      ...record,
+      state: 'interrupted',
+      updatedAt: new Date().toISOString(),
+      error: CLEARED_TASK_MESSAGE,
+    })
+    result.cleared = true
+    // A saver may have committed bytes before a cross-process clear won. The
+    // row is gone, so never expose an attachment the file route cannot resolve.
+    delete result.attachment
+    return result
   }
 
   private async readAllRecords(file: string): Promise<VideoTaskRecord[]> {
@@ -834,16 +1119,14 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: 'task has no usable remote request id; resume cannot continue',
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     }
 
     const pollTimed = withTimeout([signal, this.disposeController.signal], VIDEO_POLL_TIMEOUT_MS, 'video status check')
     let parsed: Record<string, unknown>
     try {
       await this.assertIdentity(identity)
-      const access = await waitForOperation(this.options.tokens.resolve(pollTimed.signal), pollTimed.signal)
+      const access = await waitForOperation(this.options.tokens.resolve(pollTimed.signal, identity), pollTimed.signal)
       if (typeof access !== 'string' || access.length === 0) {
         throw new Error('grok_video_status requires a SuperGrok/X OAuth sign-in (Settings → xAI Grok)')
       }
@@ -862,7 +1145,7 @@ export class VideoTaskManager {
       let response = await get(access)
       if (response.status === 401 && this.options.tokens.refresh !== undefined) {
         // GET is idempotent: one refreshed retry after a 401 is always safe.
-        const refreshed = await this.options.tokens.refresh(access, pollTimed.signal)
+          const refreshed = await this.options.tokens.refresh(access, pollTimed.signal, identity)
         if (typeof refreshed === 'string' && refreshed.length > 0 && refreshed !== access) {
           await this.assertIdentity(identity)
           response = await get(refreshed)
@@ -880,9 +1163,7 @@ export class VideoTaskManager {
           updatedAt: new Date().toISOString(),
           error: `status check failed (${detail}); call resume to retry`,
         }
-        await this.assertIdentity(identity)
-        await this.persistRecord(identity, updated)
-        return toResult(updated)
+        return this.persistUpdate(identity, updated)
       }
       parsed = await readBoundedJson(response, 'video status')
     } catch (error) {
@@ -897,9 +1178,7 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: `${errorText(error)}; call resume to retry`,
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     } finally {
       pollTimed.cancel()
     }
@@ -913,18 +1192,14 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: `video generation ${remoteStatus}`,
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     }
     if (remoteStatus !== 'done') {
       if (remoteStatus === 'pending') {
         this.emitCapability(identity, 'available', 200, undefined)
         const updated: VideoTaskRecord = { ...record, state: 'pending', updatedAt: new Date().toISOString() }
         delete updated.error
-        await this.assertIdentity(identity)
-        await this.persistRecord(identity, updated)
-        return toResult(updated)
+        return this.persistUpdate(identity, updated)
       }
       this.emitCapability(identity, 'temporary-error', undefined, 'unexpected video status')
       const updated: VideoTaskRecord = {
@@ -933,9 +1208,7 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: 'unexpected video status; call resume to retry',
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     }
 
     this.emitCapability(identity, 'available', 200, undefined)
@@ -954,15 +1227,16 @@ export class VideoTaskManager {
         updatedAt: startedAt,
         error: 'completed video URL is missing or not on the allowed official host; call resume to retry',
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     }
     // Mark the download phase before any byte moves so a crash mid-download is
     // visible in the store and recoverable via resume.
     const downloading: VideoTaskRecord = { ...record, state: 'downloading', updatedAt: startedAt }
     await this.assertIdentity(identity)
-    await this.persistRecord(identity, downloading)
+    const started = await this.persistRecord(identity, downloading)
+    if (!started.written) {
+      return started.current === undefined ? this.clearedResult(downloading) : toResult(started.current)
+    }
 
     const attachments = this.options.resolveAttachments()
     if (attachments === undefined || typeof attachments.saveFileStream !== 'function') {
@@ -972,14 +1246,23 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: 'the DSH attachment service cannot store the finished video; call resume to retry',
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
+    }
+    // clear('all') may have removed this task while the poll was on the wire.
+    // Do not fetch or store the finished MP4 in that case: the row is gone, so
+    // any saved blob would be an orphan no card or route can reach. The checks
+    // bracket the token-free GET as well as the final persistence; nothing
+    // cancels the upstream generation or changes its billing.
+    if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) {
+      return this.clearedResult(downloading)
     }
 
     // The caller's signal rides along so a dropped client cancels the download
     // instead of leaving it running on the manager's account.
-    const timed = withTimeout([signal, this.disposeController.signal], VIDEO_DOWNLOAD_TIMEOUT_MS, 'video download')
+    const transfer = new AbortController()
+    const transferKey = this.clearedKey(identity, record.taskId)
+    this.localTransfers.set(transferKey, transfer)
+    const timed = withTimeout([signal, this.disposeController.signal, transfer.signal], VIDEO_DOWNLOAD_TIMEOUT_MS, 'video download')
     let stream: ReturnType<typeof verifiedMp4Stream> | undefined
     try {
       // Token-free fetch on purpose: the signed URL must not travel with the
@@ -994,6 +1277,12 @@ export class VideoTaskManager {
         await discardBody(response)
         throw new Error(`video download failed (HTTP ${String(response.status)})`)
       }
+      // The GET may have been in flight across a clear. Re-check before any
+      // bytes are committed to attachment storage.
+      if (this.clearedTasks.has(this.clearedKey(identity, record.taskId))) {
+        await discardBody(response)
+        return this.clearedResult(downloading)
+      }
       const reader = chunkReaderOf(response.body)
       if (reader === undefined) {
         // No stream means no honest byte cap: refuse instead of buffering blind.
@@ -1001,6 +1290,10 @@ export class VideoTaskManager {
         throw new Error('video download body is not streamable; refusing unbounded buffering')
       }
       stream = verifiedMp4Stream(reader, this.maxVideoBytes)
+      await this.assertIdentity(identity)
+      if (!await this.taskRecordExists(identity, record.taskId)) {
+        return this.clearedResult(downloading)
+      }
       const attachment = await attachments.saveFileStream({
         data: stream.data,
         name: `grok-video-${record.taskId.slice(0, 8)}.mp4`,
@@ -1014,8 +1307,13 @@ export class VideoTaskManager {
         attachment,
       }
       delete updated.error
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      await this.assertIdentity(identity)
+      // A different manager/process may have cleared the row while the GET or
+      // saver was running. The lock-time existence check is authoritative: never
+      // hand back a done result whose attachment the file route cannot resolve.
+      const persisted = await this.persistRecord(identity, updated)
+      if (persisted.written) return toResult(updated)
+      return persisted.current === undefined ? this.clearedResult(updated) : toResult(persisted.current)
     } catch (error) {
       if (signal?.aborted === true) {
         await this.markInterruptedQuietly(identity, downloading, `cancelled locally (${errorText(error)}); the remote generation is NOT cancelled`)
@@ -1031,11 +1329,12 @@ export class VideoTaskManager {
         updatedAt: new Date().toISOString(),
         error: `${errorText(error)}; call resume to retry`,
       }
-      await this.assertIdentity(identity)
-      await this.persistRecord(identity, updated)
-      return toResult(updated)
+      return this.persistUpdate(identity, updated)
     } finally {
-      try { await stream?.close() } finally { timed.cancel() }
+      try { await stream?.close() } finally {
+        timed.cancel()
+        if (this.localTransfers.get(transferKey) === transfer) this.localTransfers.delete(transferKey)
+      }
     }
   }
 
@@ -1051,6 +1350,25 @@ export class VideoTaskManager {
       })
     } catch {
       // Cancellation paths must not mask the caller's abort reason.
+    }
+  }
+
+  private clearedKey(identity: string, taskId: string): string {
+    return `${identity}:${taskId}`
+  }
+
+  /** Remember a removed task so late in-flight writes cannot bring it back. */
+  private rememberCleared(identity: string, taskId: string): void {
+    const key = this.clearedKey(identity, taskId)
+    if (this.clearedTasks.has(key)) return
+    this.clearedTasks.add(key)
+    // Set iteration is insertion-ordered: forget the oldest entries first.
+    // Eviction only loses this in-process fast path; the lock-time row-existence
+    // check remains the authoritative cross-process resurrection guard.
+    while (this.clearedTasks.size > MAX_CLEARED_TASK_KEYS) {
+      const oldest = this.clearedTasks.keys().next().value
+      if (oldest === undefined) break
+      this.clearedTasks.delete(oldest)
     }
   }
 }

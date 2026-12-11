@@ -6,6 +6,7 @@ import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attach
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerGrokVideoFileRoute, GROK_VIDEO_FILE_PATH } from '../src/video-file-route.ts'
 import { GROK_VIDEO_FILE_PATH as SHARED_VIDEO_FILE_PATH } from '../src/video-config.ts'
+import { VideoIdentityConflictError } from '../src/video-core.ts'
 
 const ID = 'a067d873-d64a-4e67-a9d5-d80c3e7a56b3'
 const servers: Server[] = []
@@ -76,6 +77,14 @@ describe('task-scoped video download route', () => {
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(f.data)
     expect(f.readFileStream).toHaveBeenCalledOnce()
     expect(f.readFileStream.mock.calls[0]![0]).toEqual(f.ref)
+    expect(f.tasks).toHaveBeenCalledWith('account-a')
+  })
+
+  it('maps an identity conflict during task lookup to 403', async () => {
+    const f = await fixture()
+    f.tasks.mockRejectedValueOnce(new VideoIdentityConflictError())
+    expect((await f.request()).status).toBe(403)
+    expect(f.readFileStream).not.toHaveBeenCalled()
   })
 
   it('rejects arbitrary paths, ids, duplicate ids and foreign hosts before attachment reads', async () => {

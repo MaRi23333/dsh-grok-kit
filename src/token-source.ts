@@ -15,9 +15,9 @@ export interface XaiOAuthTokenSource {
   /** Local, non-secret account partition. Missing identity must fail closed for durable tasks. */
   identity?(): Promise<string | undefined>
   /** Resolve a current OAuth bearer. Implementations may refresh an expired token under their existing lock. */
-  resolve(signal?: AbortSignal): Promise<string | undefined>
+  resolve(signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined>
   /** Force-refresh after a server-side 401. Must stay OAuth-only and serialize refresh-token rotation. */
-  refresh?(rejectedAccessToken: string, signal?: AbortSignal): Promise<string | undefined>
+  refresh?(rejectedAccessToken: string, signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined>
 }
 
 /** Account partition only, NOT JWT signature verification or an authorization decision. */
@@ -71,18 +71,27 @@ export function createXaiOAuthSearchTokenSource(session: XaiOAuthSession): XaiOA
     async identity(): Promise<string | undefined> {
       return oauthIdentityOf(await session.store.read(XAI_PI_PROVIDER))
     },
-    async resolve(signal?: AbortSignal): Promise<string | undefined> {
+    async resolve(signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined> {
       signal?.throwIfAborted()
       const credential = await waitForCredential(session.store.read(XAI_PI_PROVIDER), signal)
       signal?.throwIfAborted()
       if (credential?.type !== 'oauth') return undefined
+      if (expectedIdentity !== undefined && oauthIdentityOf(credential) !== expectedIdentity) return undefined
       const auth = await waitForCredential(session.models.getAuth(XAI_PI_PROVIDER), signal)
       signal?.throwIfAborted()
       if (auth?.source !== 'OAuth') return undefined
+      // getAuth may have observed a different account after an A→B switch.
+      // Re-read the partition before handing the bearer to a durable task.
+      if (expectedIdentity !== undefined) {
+        const current = await waitForCredential(session.store.read(XAI_PI_PROVIDER), signal)
+        signal?.throwIfAborted()
+        if (current?.type !== 'oauth' || oauthIdentityOf(current) !== expectedIdentity
+          || current.access !== auth.auth.apiKey) return undefined
+      }
       const accessToken = auth.auth.apiKey
       return accessToken === undefined || accessToken.length === 0 ? undefined : accessToken
     },
-    async refresh(rejectedAccessToken: string, signal?: AbortSignal): Promise<string | undefined> {
+    async refresh(rejectedAccessToken: string, signal?: AbortSignal, expectedIdentity?: string): Promise<string | undefined> {
       signal?.throwIfAborted()
       const storeKey = session.store.filename
       let refreshes = inFlightRefresh.get(storeKey)
@@ -91,13 +100,21 @@ export function createXaiOAuthSearchTokenSource(session: XaiOAuthSession): XaiOA
         inFlightRefresh.set(storeKey, refreshes)
       }
       const existing = refreshes.get(rejectedAccessToken)
-      if (existing !== undefined) return waitForCredential(existing, signal)
+      const verifyIdentity = async (refreshed: string | undefined): Promise<string | undefined> => {
+        if (refreshed === undefined || expectedIdentity === undefined) return refreshed
+        const current = await waitForCredential(session.store.read(XAI_PI_PROVIDER), signal)
+        signal?.throwIfAborted()
+        return current?.type === 'oauth' && oauthIdentityOf(current) === expectedIdentity
+          && current.access === refreshed ? refreshed : undefined
+      }
+      if (existing !== undefined) return verifyIdentity(await waitForCredential(existing, signal))
       const pending = refreshRejected(session, rejectedAccessToken).finally(() => {
         if (refreshes.get(rejectedAccessToken) === pending) refreshes.delete(rejectedAccessToken)
         if (refreshes.size === 0) inFlightRefresh.delete(storeKey)
       })
       refreshes.set(rejectedAccessToken, pending)
-      return waitForCredential(pending, signal)
+      const refreshed = await waitForCredential(pending, signal)
+      return verifyIdentity(refreshed)
     },
   }
 }

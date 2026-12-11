@@ -407,6 +407,10 @@ describe('video media card', () => {
       expect(texts).not.toContain(en.videoDownload)
     }
     expect(labelsFor('failed', { error: 'upstream 502' })).toContain('upstream 502')
+    const cleared = labelsFor('interrupted', { cleared: true, error: 'task was cleared locally' })
+    expect(cleared).not.toContain(en.videoUiResume)
+    expect(cleared).not.toContain(en.videoUiQuery)
+    expect(cleared).toContain('task was cleared locally')
   })
 
   it('failed and submission-unknown cards never issue a request from any button', async () => {
@@ -595,6 +599,7 @@ describe('frozen task parsers', () => {
     const bare = parseVideoTask(JSON.parse(taskJson({ attachment: undefined })))
     expect(bare?.prompt).toBe('a cat surfing')
     expect(bare?.attachment).toBeUndefined()
+    expect(parseVideoTask(JSON.parse(taskJson({ state: 'interrupted', cleared: true })))?.cleared).toBe(true)
   })
 
   it('rejects malformed tasks instead of coercing them', () => {

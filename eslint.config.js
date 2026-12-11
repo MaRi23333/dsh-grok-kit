@@ -52,7 +52,7 @@ function typed(project, files, ignores) {
 
 export default tseslint.config(
   {
-    ignores: ['lib/**', 'node_modules/**', 'coverage/**', 'scripts/**'],
+    ignores: ['lib/**', 'node_modules/**', 'coverage/**', 'scripts/**', 'archive/**', 'dist/**'],
   },
   typed('./tsconfig.json', ['src/**/*.ts', 'tests/**/*.ts'], ['src/client/**', ...CLIENT_TESTS]),
   typed('./tsconfig.client.json', ['src/client/**/*.ts', 'src/client/**/*.tsx', ...CLIENT_TESTS]),

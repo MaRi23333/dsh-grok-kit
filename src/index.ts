@@ -1,7 +1,7 @@
 /**
  * xAI Grok kit for DeepSeek Harness: SuperGrok / X Premium OAuth, the
  * `xai-oauth` chat route, optional server-side web/X search fused into the
- * main grok-4.6 request (`backendSearch`; off by default — opt in via config
+ * main Grok chat request (`backendSearch`; off by default — opt in via config
  * or the settings page), optional nested `grok_web_search` / `x_search`,
  * `grok_imagine`, and a per-plugin outbound proxy setting.
  *
@@ -383,16 +383,22 @@ export function apply(ctx: Context, config: Config): void {
     videoEnabled: () => mediaEnabled('videoTool'),
     authenticated,
     identity: currentIdentity,
-    tasks: () => video?.list() ?? Promise.resolve([]),
-    resume: (taskId, signal) => {
+    tasks: identity => video?.list(identity) ?? Promise.resolve([]),
+    resume: (taskId, signal, identity) => {
       if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
-      return video.resume(taskId, signal)
+      return video.resume(taskId, signal, identity)
+    },
+    clear: (scope, identity) => {
+      if (video === undefined || !mediaEnabled('videoTool')) return Promise.reject(new Error('video generation is disabled'))
+      return video.clear(scope, identity)
     },
   }))
   ctx.inject(['webServer'], webCtx => registerGrokVideoFileRoute(webCtx, {
     enabled: () => mediaEnabled('videoTool'),
     identity: currentIdentity,
-    tasks: () => video?.list() ?? Promise.resolve([]),
+    // Include rows archived by clear('done'): session cards still download
+    // their immutable attachments through this route.
+    tasks: identity => video?.listForDownload(identity) ?? Promise.resolve([]),
     resolveAttachments: () => ctx.get('attachments'),
     maxBytes: validVideoMaxBytes(effectiveConfig.videoMaxBytes) ? effectiveConfig.videoMaxBytes : DEFAULT_VIDEO_MAX_BYTES,
   }))

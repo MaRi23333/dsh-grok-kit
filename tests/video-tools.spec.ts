@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AttachmentStore } from '@deepseek-ai/dsh-attachment'
+import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools'
 import { applyGrokVideoTools } from '../src/video-tools.ts'
 import { VideoTaskManager, XAI_VIDEO_GENERATIONS_URL } from '../src/video-core.ts'
 import { DEFAULT_MAX_IMAGE_BYTES } from '../src/imagine-edit-core.ts'
@@ -23,6 +24,7 @@ interface RegisteredTool {
   description: string
   execute: (args: Record<string, unknown> | undefined, exec: Record<string, unknown>) => Promise<Record<string, unknown>>
   output: {
+    schema: unknown
     render: (args: unknown, value: unknown) => RenderedBlock[]
     presentationMeta: (args: unknown, value: unknown) => unknown
   }
@@ -51,6 +53,7 @@ function saver() {
 
 interface ToolHarness {
   tools: Map<string, RegisteredTool>
+  manager: VideoTaskManager
   fetchMock: ReturnType<typeof vi.fn>
   saveFileStream: ReturnType<typeof saver>
 }
@@ -75,7 +78,7 @@ async function makeToolHarness(overrides: {
     tools: { register: (definition: unknown) => { const tool = definition as RegisteredTool; tools.set(tool.name, tool) } },
     logger: { info: () => undefined },
   } as never, { manager })
-  return { tools, fetchMock, saveFileStream }
+  return { tools, manager, fetchMock, saveFileStream }
 }
 
 function execFixture(extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -112,6 +115,28 @@ describe('applyGrokVideoTools', () => {
     expect(meta.taskId).toBe(value.taskId)
     expect(meta.text).toBeUndefined()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks a late cleared result as non-resumable in tool text and metadata', async () => {
+    const { tools, manager, fetchMock } = await makeToolHarness()
+    const generate = tools.get('grok_video_generate')!
+    const submitted = await generate.execute({ prompt: 'p', image: PNG_DATA_URI }, execFixture()) as ToolValue
+    let finishPoll!: (response: Response) => void
+    ;(fetchMock as unknown as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise<Response>(resolve => { finishPoll = resolve }),
+    )
+    const status = tools.get('grok_video_status')!
+    const pending = status.execute({ task_id: submitted.taskId }, execFixture())
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await manager.clear('all')
+    finishPoll(json({ status: 'pending' }))
+    const value = await pending as ToolValue
+    expect(value.cleared).toBe(true)
+    expect(value.text).toContain('no longer resumable')
+    expect(value.text).not.toContain('Interrupted locally: call grok_video_resume')
+    expect(status.output.presentationMeta({}, value)).toMatchObject({ cleared: true })
+    expect(() => assertSupportedJsonSchema(status.output.schema as never)).not.toThrow()
+    expect(status.output.schema).toMatchObject({ properties: { cleared: { type: 'boolean', const: true } } })
   })
 
   it.each([

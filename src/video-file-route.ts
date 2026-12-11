@@ -4,6 +4,7 @@ import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attach
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ServerResponse } from 'node:http'
 import { isTrustedRequest } from './auth-routes.ts'
+import { VideoIdentityConflictError } from './video-core.ts'
 import { DEFAULT_VIDEO_MAX_BYTES, GROK_VIDEO_FILE_PATH } from './video-config.ts'
 
 export { GROK_VIDEO_FILE_PATH } from './video-config.ts'
@@ -15,7 +16,7 @@ interface DownloadTask {
 export interface VideoFileRouteOptions {
   enabled: boolean | (() => boolean)
   identity: () => Promise<string | undefined>
-  tasks: () => Promise<readonly DownloadTask[]>
+  tasks: (identity?: string) => Promise<readonly DownloadTask[]>
   resolveAttachments: () => AttachmentStore | undefined
   maxBytes?: number
 }
@@ -77,7 +78,7 @@ export function registerGrokVideoFileRoute(ctx: Context, options: VideoFileRoute
           }
           const identity = await options.identity()
           if (identity === undefined) return fail(res, 403, 'sign in with an identifiable xAI account')
-          const task = (await options.tasks()).find(candidate => candidate.taskId === ids[0])
+          const task = (await options.tasks(identity)).find(candidate => candidate.taskId === ids[0])
           signal.throwIfAborted()
           if (await options.identity() !== identity) return fail(res, 403, 'account changed')
           if (!enabled()) return fail(res, 409, 'video generation is disabled')
@@ -91,7 +92,7 @@ export function registerGrokVideoFileRoute(ctx: Context, options: VideoFileRoute
           let total = 0
           for await (const chunk of attachments.readFileStream(ref, signal)) {
             signal.throwIfAborted()
-            if (await options.identity() !== identity) throw new Error('account changed')
+            if (await options.identity() !== identity) throw new VideoIdentityConflictError()
             if (!(chunk instanceof Uint8Array)) throw new Error('invalid attachment chunk')
             total += chunk.byteLength
             if (total > maxBytes || total > ref.bytes) throw new Error('video exceeds the download limit')
@@ -108,9 +109,11 @@ export function registerGrokVideoFileRoute(ctx: Context, options: VideoFileRoute
             if (!res.write(chunk)) await drain(res, signal)
           }
           signal.throwIfAborted()
-          if (total !== ref.bytes || await options.identity() !== identity) throw new Error('video attachment verification failed')
+          if (total !== ref.bytes) throw new Error('video attachment verification failed')
+          if (await options.identity() !== identity) throw new VideoIdentityConflictError()
           res.end()
-        } catch {
+        } catch (error) {
+          if (error instanceof VideoIdentityConflictError) return fail(res, 403, 'account changed')
           // Never expose storage paths, signed URLs, or credential diagnostics.
           fail(res, 500, 'video download failed; the saved task can be retried')
         } finally {

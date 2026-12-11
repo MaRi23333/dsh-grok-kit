@@ -307,7 +307,7 @@ describe('XaiOAuthSession.setSelectedModels', () => {
       { catalogRetryDelaysMs: [] },
     )
     await session.setSelectedModels(['grok-imagine-image', 'grok-build-0.1'])
-    expect(session.selectedModelIds()).toEqual(['grok-4.6'])
+    expect(session.selectedModelIds()).toEqual(['grok-4.7'])
   })
 
   it('keeps only chat-model ids when a non-empty selection is mixed', async () => {
