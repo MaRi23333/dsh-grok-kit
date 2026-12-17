@@ -45,6 +45,7 @@ const contract = await import(contractHref) as HostContract
 const SUPPORTED_HOSTS = [
   '0.2.2-rc.5',
   '0.2.3-alpha.4',
+  '0.3.0-rc.3',
 ]
 
 function writeJson(path: string, value: unknown) {
@@ -67,7 +68,7 @@ describe('declared DSH host fixture', () => {
   })
 
   it('defaults both scripts to the newest tested host', () => {
-    expect(contract.DEFAULT_HOST).toBe('0.2.3-alpha.4')
+    expect(contract.DEFAULT_HOST).toBe('0.3.0-rc.3')
     expect(Object.hasOwn(contract.HOST_SETS, contract.DEFAULT_HOST)).toBe(true)
   })
 

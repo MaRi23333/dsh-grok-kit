@@ -8,17 +8,19 @@
  *   host            pi-ai   cordis           schemastery
  *   0.2.2-rc.5      1.8.0   4.1.0            3.19.0
  *   0.2.3-alpha.4   1.8.0   4.2.0-alpha.3    3.20.0-alpha.3
+ *   0.3.0-rc.3      1.9.0   4.2.1            3.20.1
  *
- * Both hosts declare `pi-ai ^1.3.0` / `^1.8.0`, so a plain install floats to
- * the newest 1.x. Every set therefore installs through declaredHostPackageJson,
- * whose override stays exact, and a mismatched copy still fails the smoke.
+ * The 0.2 hosts declare `pi-ai ^1.3.0` / `^1.8.0`, and the 0.3 host declares
+ * `pi-ai ^1.9.0`, so a plain install floats to the newest 1.x. Every set
+ * therefore installs through declaredHostPackageJson, whose override stays
+ * exact, and a mismatched copy still fails the smoke.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 /** Newest tested host; the default for both scripts. */
-export const DEFAULT_HOST = '0.2.3-alpha.4'
+export const DEFAULT_HOST = '0.3.0-rc.3'
 
 /**
  * Quote one argument for `cmd.exe` on Windows. `cmd.exe` does not preserve
@@ -107,6 +109,12 @@ export const HOST_SETS = {
     piAi: '1.8.0',
     schemastery: '3.20.0-alpha.3',
     cordis: '4.2.0-alpha.3',
+  },
+  '0.3.0-rc.3': {
+    dsh: '0.3.0-rc.3',
+    piAi: '1.9.0',
+    schemastery: '3.20.1',
+    cordis: '4.2.1',
   },
 }
 

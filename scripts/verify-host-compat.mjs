@@ -11,7 +11,7 @@
  * profile, so a logged-out stub session is enough. Network is used only by
  * the scratch `npm install` itself.
  *
- * Usage: node scripts/verify-host-compat.mjs [0.2.3-alpha.4]
+ * Usage: node scripts/verify-host-compat.mjs [0.3.0-rc.3]
  * Requires `npm run build` (or a committed lib/) first.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

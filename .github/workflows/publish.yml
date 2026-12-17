@@ -106,6 +106,8 @@ jobs:
         run: node scripts/pack-install-smoke.mjs 0.2.2-rc.5
       - name: Isolated pack-install smoke (DSH 0.2.3-alpha.4)
         run: node scripts/pack-install-smoke.mjs 0.2.3-alpha.4
+      - name: Isolated pack-install smoke (DSH 0.3.0-rc.3)
+        run: node scripts/pack-install-smoke.mjs 0.3.0-rc.3
 
       - name: Publish to npm
         run: npm publish --ignore-scripts --access public

@@ -7,7 +7,7 @@
 
 ## 先决条件
 
-- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。Web 安装已验证 Core **0.2.2-rc.5** 和 **0.2.3-alpha.4**，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
+- DeepSeek Harness 桌面客户端，或与 Web 宿主配套的 DSH CLI。Web 安装已验证 Core **0.2.2-rc.5**、**0.2.3-alpha.4** 与 **0.3.0-rc.3**：前两条线使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`，0.3.0-rc.3 线使用 `1.9.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。桌面端可直接从界面安装插件。
 - xAI 允许走 OAuth API 的 X Subscription 或原 SuperGrok / X Premium 账号
 - 能打开浏览器完成 device-code 授权
 

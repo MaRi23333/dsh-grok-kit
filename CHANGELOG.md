@@ -1,5 +1,13 @@
 # 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+- 测试与 CI 跟进最新宿主发布线：新增 DeepSeek Harness Core `0.3.0-rc.3`（`@earendil-works/pi-ai` `1.9.0`、`@deepseek-ai/cordis` `4.2.1`、`@deepseek-ai/schemastery` `3.20.1`）的隔离安装 smoke 与宿主兼容探针，并将其设为两个脚本的默认目标；`0.2.2-rc.5` 与 `0.2.3-alpha.4` 两条线继续保留在测试矩阵中。
+- 类型检查与测试使用的开发依赖（`@deepseek-ai/dsh-*`、cordis、schemastery、pi-ai 及 cordis 插件加载器）对齐到 `0.3.0-rc.3` 线；运行时依赖与插件行为不变，插件仍不设置 `engines.dsh` 或 `@deepseek-ai/*` 运行时 peer，运行时复用宿主提供的 pi-ai。
+
+- Test and CI coverage tracks the newest host line: add the isolated install smoke and host-compatibility probe for DeepSeek Harness Core `0.3.0-rc.3` (`@earendil-works/pi-ai` `1.9.0`, `@deepseek-ai/cordis` `4.2.1`, `@deepseek-ai/schemastery` `3.20.1`), make it the default target of both scripts, and keep the `0.2.2-rc.5` and `0.2.3-alpha.4` lines in the matrix.
+- Dev dependencies used for type-checking and tests (`@deepseek-ai/dsh-*`, cordis, schemastery, pi-ai, and the cordis plugin loaders) move to the `0.3.0-rc.3` line. Runtime dependencies and plugin behavior are unchanged; the plugin still sets no `engines.dsh` or `@deepseek-ai/*` runtime peer and reuses the host-provided pi-ai at runtime.
+
 ## 0.3.0（2026-12-12）
 
 - 适配新版 DSH 并复用宿主提供的 pi-ai。Web 安装已验证 Core `0.2.2-rc.5` 和 `0.2.3-alpha.4`。

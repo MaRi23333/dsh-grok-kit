@@ -7,7 +7,7 @@ Idempotent runbook for humans and automation agents.
 
 ## Prerequisites
 
-- The DeepSeek Harness desktop app or the DSH CLI matching your Web host. Web installation was verified on Core **0.2.2-rc.5** and **0.2.3-alpha.4** with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the APIs the host provides. The desktop app can install the plugin through its UI.
+- The DeepSeek Harness desktop app or the DSH CLI matching your Web host. Web installation was verified on Core **0.2.2-rc.5**, **0.2.3-alpha.4**, and **0.3.0-rc.3**: the first two lines use host-provided `@earendil-works/pi-ai` `1.8.0`, and the 0.3.0-rc.3 line uses `1.9.0`. Feature availability on other Core versions depends on the APIs the host provides. The desktop app can install the plugin through its UI.
 - An X Subscription or legacy SuperGrok / X Premium account that xAI allows on the OAuth API
 - A browser you can use to approve the device-code login
 
