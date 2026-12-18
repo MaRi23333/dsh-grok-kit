@@ -16,7 +16,7 @@ Idempotent runbook for humans and automation agents.
 Desktop and Web have separate plugin installations and activation states. A plugin installed in Web must be installed separately in Desktop.
 
 1. Open the desktop app and select **Plugins → Add plugin** in the sidebar.
-2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.3.0` to pin this release.
+2. Enter `dsh-grok-kit@latest` and install it, or use `dsh-grok-kit@0.3.1` to pin this release.
 3. Click **Enable now** when installation finishes. Closing the dialog instead keeps the plugin installed but disabled.
 4. If prompted to restart, fully quit through the application menu or tray **Quit** action, then reopen the app. Closing the window may only hide it. Check that **Settings → xAI Grok** is available.
 
@@ -47,17 +47,17 @@ From a DeepSeek Harness source checkout, prefix the same command with `pnpm`:
 pnpm dsh plugin --profile web add dsh-grok-kit@latest
 ```
 
-Or pin version 0.3.0:
+Or pin version 0.3.1:
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.3.0
+dsh plugin --profile web add dsh-grok-kit@0.3.1
 ```
 
 If `dsh` is off PATH, use `npx` to install into a pinned Web host.
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
-npx @deepseek-ai/dsh@0.2.3-alpha.4 web
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add dsh-grok-kit@0.3.1
+npx @deepseek-ai/dsh@0.3.0-rc.3 web
 ```
 
 If this profile already has the GitHub source, explicitly request the latest npm release first:
@@ -71,15 +71,15 @@ If the source does not switch, run `dsh plugin --profile web remove dsh-grok-kit
 You can also pin the release by its Git tag:
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.1
 ```
 
 `github:MaRi23333/dsh-grok-kit` without a version reference follows `main` and is **not** a reproducible pin.
 
-A local checkout can be installed by path instead:
+Run this command from a local checkout to install it by path:
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.3.0
+dsh plugin --profile web add .
 ```
 
 This repository ships `lib/`, so a git install does not run build scripts. If you installed an older commit and pnpm still asks for `allowBuilds` / `onlyBuiltDependencies`, put the printed package key in that profile's `pnpm-workspace.yaml` and re-run `add`:

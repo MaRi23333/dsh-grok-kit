@@ -16,7 +16,7 @@
 桌面与 Web 的插件安装和启用状态独立；已在 Web 中安装的插件需要另行装到桌面端。
 
 1. 打开桌面客户端，在侧栏进入 **插件（Plugins）→ 添加插件（Add plugin）**。
-2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.3.0` 固定本版。
+2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.3.1` 固定本版。
 3. 安装完成后点击 **立即启用（Enable now）**；直接关闭对话框会保留安装结果，但不会启用插件。
 4. 若界面提示需要重启，通过应用菜单或托盘的 **Quit / 退出** 完整退出后重开；仅关闭窗口可能只是隐藏应用。随后在 **设置 → xAI Grok** 中确认入口出现。
 
@@ -47,17 +47,17 @@ dsh plugin --profile web add dsh-grok-kit@latest
 pnpm dsh plugin --profile web add dsh-grok-kit@latest
 ```
 
-也可以固定安装 0.3.0：
+也可以固定安装 0.3.1：
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.3.0
+dsh plugin --profile web add dsh-grok-kit@0.3.1
 ```
 
 如果 PATH 中没有 `dsh`，可以用 `npx` 在固定版本的 Web 宿主中安装。
 
 ```sh
-npx @deepseek-ai/dsh@0.2.3-alpha.4 plugin --profile web add dsh-grok-kit@0.3.0
-npx @deepseek-ai/dsh@0.2.3-alpha.4 web
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add dsh-grok-kit@0.3.1
+npx @deepseek-ai/dsh@0.3.0-rc.3 web
 ```
 
 如果这个 profile 已装过 GitHub 来源，先尝试显式请求 npm 最新版：
@@ -71,15 +71,15 @@ dsh plugin --profile web add dsh-grok-kit@latest
 也可以按 Git 标签安装固定版本：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.1
 ```
 
 不带版本引用的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。
 
-本地检出目录也可以直接装：
+进入本地检出目录后，可以直接按路径安装：
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.3.0
+dsh plugin --profile web add .
 ```
 
 仓库已经带构建好的 `lib/`，git 安装不跑构建脚本。若你装到的还是旧提交、pnpm 仍提示 `allowBuilds` / `onlyBuiltDependencies`，把提示里的包名写进该 profile 的 `pnpm-workspace.yaml` 后再 `add` 一次：
