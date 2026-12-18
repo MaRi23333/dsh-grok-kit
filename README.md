@@ -229,7 +229,7 @@ dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.0
 
 ## 兼容性与限制
 
-- 已验证 DeepSeek Harness Core `0.2.2-rc.5` 和 `0.2.3-alpha.4` 的 Web 安装，测试使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。插件和独立 CLI 都需要能解析 pi-ai，插件包复用宿主副本。
+- 已验证 DeepSeek Harness Core `0.2.2-rc.5`、`0.2.3-alpha.4` 和 `0.3.0-rc.3` 的 Web 安装：前两条线使用宿主提供的 `@earendil-works/pi-ai` `1.8.0`，0.3.0-rc.3 线使用 `1.9.0`。其他 Core 版本的功能可用性取决于宿主提供的 API。插件和独立 CLI 都需要能解析 pi-ai，插件包复用宿主副本。
 - 某些订阅档位可能允许浏览器登录，却对聊天或服务端搜索返回 HTTP 403；这是账户资格/服务策略问题，不等同于 token 过期
 - HTTP 401 会在串行刷新后重试一次；403 不会按 token 过期处理
 - 不支持与另一个注册相同 xAI OAuth 路由的 bundle 同时安装；请先按 [INSTALL.zh.md](INSTALL.zh.md) 的迁移步骤移除冲突 bundle

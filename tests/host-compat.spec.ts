@@ -18,14 +18,27 @@ describe('desktop host dependency contract', () => {
     expect(manifest.peerDependenciesMeta['@earendil-works/pi-ai']).toEqual({ optional: true })
     // The dev pin is the newest published release of the targeted line, so
     // local type-checking surfaces API changes as soon as they land.
-    expect(manifest.devDependencies['@earendil-works/pi-ai']).toBe('1.8.0')
-    expect(manifest.devDependencies['@deepseek-ai/dsh-llm-pi-ai']).toBe('0.2.3-alpha.4')
+    expect(manifest.devDependencies['@earendil-works/pi-ai']).toBe('1.9.0')
+    expect(manifest.devDependencies['@deepseek-ai/dsh-llm-pi-ai']).toBe('0.3.0-rc.3')
   })
 
-  it('lets DSH supply its runtime packages without gating on the host version', () => {
+  it('routes linked runtime imports to DSH without narrowing admitted host versions', () => {
+    const hostPeers = [
+      '@deepseek-ai/dsh-atomic-write',
+      '@deepseek-ai/dsh-home-paths',
+      '@deepseek-ai/dsh-llm',
+      '@deepseek-ai/dsh-llm-pi-ai',
+      '@deepseek-ai/dsh-tools',
+      '@deepseek-ai/schemastery',
+    ]
     expect(manifest.engines).not.toHaveProperty('dsh')
-    for (const field of ['dependencies', 'peerDependencies', 'peerDependenciesMeta']) {
-      expect(Object.keys(manifest[field]).filter(name => name.startsWith('@deepseek-ai/'))).toEqual([])
+    expect(Object.keys(manifest.peerDependencies).filter(name => name.startsWith('@deepseek-ai/')).sort())
+      .toEqual(hostPeers)
+    for (const name of hostPeers) {
+      expect(manifest.dependencies).not.toHaveProperty(name)
+      // Out-of-tree links resolve these names from the host when declared as peers.
+      expect(manifest.peerDependencies[name]).toBe('*')
+      expect(manifest.peerDependenciesMeta[name]).toEqual({ optional: true })
     }
   })
 

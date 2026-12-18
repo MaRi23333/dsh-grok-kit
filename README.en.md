@@ -229,7 +229,7 @@ Network also offers **Quota request compatibility mode**, off by default. If sig
 
 ## Compatibility and limitations
 
-- Web installation was verified on DeepSeek Harness Core `0.2.2-rc.5` and `0.2.3-alpha.4` with host-provided `@earendil-works/pi-ai` `1.8.0`. Feature availability on other Core versions depends on the host APIs. Both the plugin and standalone CLI need to resolve pi-ai, and the plugin package uses the host’s copy.
+- Web installation was verified on DeepSeek Harness Core `0.2.2-rc.5`, `0.2.3-alpha.4`, and `0.3.0-rc.3`: the first two lines use host-provided `@earendil-works/pi-ai` `1.8.0`, and the 0.3.0-rc.3 line uses `1.9.0`. Feature availability on other Core versions depends on the host APIs. Both the plugin and standalone CLI need to resolve pi-ai, and the plugin package uses the host's copy.
 - Some subscription tiers may allow browser sign-in but return HTTP 403 for chat or server-side search; this is an entitlement/service-policy result, not necessarily an expired token
 - HTTP 401 is retried once after serialized refresh; 403 is not treated as token expiry
 - Running this bundle alongside another bundle that registers the same xAI OAuth route is unsupported; follow the migration steps in [INSTALL.md](INSTALL.md) and remove the conflicting bundle first

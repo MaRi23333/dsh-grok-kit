@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * Isolated DSH pack-install smoke (DSH 0.2.3-alpha.4 by default): install the declared
+ * Isolated DSH pack-install smoke (DSH 0.3.0-rc.3 by default): install the declared
  * host with pi-ai pinned, npm pack, `dsh plugin add` into the `web` profile,
  * booted `--help`, and the plugin entry.
  * Isolates DSH_HOME / HOME / USERPROFILE and package-manager config/cache.
  * Does not read real user credentials.
  *
- * Does not use a preinstalled `dsh`. A 0.2.2 / 0.2.3 host depends on pi-ai
- * ^1.3.0 / ^1.8.0, so a global install of that DSH release floats off the
+ * Does not use a preinstalled `dsh`. A 0.2.2 / 0.2.3 / 0.3.0-rc.3 host depends
+ * on pi-ai ^1.3.0 / ^1.8.0 / ^1.9.0, so a global install of that DSH release floats off the
  * tested pin. The install override is exact, and a mismatched copy still
  * fails the smoke.
  *
- * Usage: node scripts/pack-install-smoke.mjs [0.2.3-alpha.4]
+ * Usage: node scripts/pack-install-smoke.mjs [0.3.0-rc.3]
  */
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
