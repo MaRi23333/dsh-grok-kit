@@ -34,7 +34,7 @@ describe('bundle composition', () => {
     expect(manifest.name).toBe('dsh-grok-kit')
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
-    expect(manifest.peerDependencies['@deepseek-ai/dsh-tools']).toBeUndefined()
+    expect(manifest.dependencies?.['@deepseek-ai/dsh-tools']).toBeUndefined()
     expect(manifest.peerDependencies['@deepseek-ai/dsh-web']).toBeUndefined()
     expect(manifest.peerDependencies['@earendil-works/pi-ai']).toBeTruthy()
     expect(manifest.dependencies?.['@earendil-works/pi-ai']).toBeUndefined()
