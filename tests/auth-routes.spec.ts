@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { Readable } from 'node:stream'
-import type { IncomingMessage } from 'node:http'
-import { isTrustedRequest, jsonContentTypeAccepted, readJson } from '../src/auth-routes.ts'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import {
+  isOwnerPeer,
+  isTrustedRequest,
+  jsonContentTypeAccepted,
+  readJson,
+  registerXaiOAuthAuthRoutes,
+  XAI_OAUTH_AUTH_IMPORT_PATH,
+  XAI_OAUTH_AUTH_LOGIN_PATH,
+  XAI_OAUTH_AUTH_LOGOUT_PATH,
+  XAI_OAUTH_AUTH_MODELS_PATH,
+  XAI_OAUTH_AUTH_OPTIONS_PATH,
+  XAI_OAUTH_AUTH_PROXY_PATH,
+  XAI_OAUTH_AUTH_STATUS_PATH,
+} from '../src/auth-routes.ts'
 
 describe('jsonContentTypeAccepted (CSRF defense in depth)', () => {
   it('accepts no content-type header (no body)', () => {
@@ -93,6 +106,87 @@ describe('isTrustedRequest (loopback + Host pin + Origin)', () => {
     expect(isTrustedRequest(loopback, {}, 'GET')).toBe(false)
     expect(isTrustedRequest(loopback, headers('evil.example', 'http://evil.example'), 'POST')).toBe(false)
     expect(isTrustedRequest(loopback, { host: 'evil.example' }, 'GET')).toBe(false)
+  })
+})
+
+describe('isOwnerPeer (0.4 owner-only Web route gate)', () => {
+  it('allows undefined legacy peers and only owner principals', () => {
+    expect(isOwnerPeer(undefined)).toBe(true)
+    expect(isOwnerPeer({ principal: { kind: 'owner' } })).toBe(true)
+    expect(isOwnerPeer({ principal: { kind: 'share-viewer' } })).toBe(false)
+    expect(isOwnerPeer({})).toBe(false)
+    expect(isOwnerPeer(null)).toBe(false)
+    expect(isOwnerPeer({ principal: null })).toBe(false)
+    expect(isOwnerPeer('owner')).toBe(false)
+  })
+})
+
+describe('registerXaiOAuthAuthRoutes owner-only Peer gate', () => {
+  type Handler = (req: IncomingMessage, res: ServerResponse, peer?: unknown) => unknown
+  function fixture() {
+    const handlers = new Map<string, Handler>()
+    const ctx = {
+      effect: (fn: () => () => void) => { fn() },
+      webServer: {
+        register: (route: { path: string; handler: Handler }) => {
+          handlers.set(route.path, route.handler)
+          return () => undefined
+        },
+      },
+    }
+    registerXaiOAuthAuthRoutes(
+      ctx as never,
+      {
+        store: { read: async () => undefined },
+        availableModels: () => [],
+        visibleModels: () => [],
+        selectedModelIds: () => [],
+        catalogSource: 'built-in',
+      } as never,
+      { proxyUrl: 'http://127.0.0.1:9' },
+    )
+    const invoke = async (path: string, method: string, peer?: unknown) => {
+      const req = Readable.from([]) as unknown as IncomingMessage
+      req.method = method
+      req.headers = { host: '127.0.0.1:3080', origin: 'http://127.0.0.1:3080', 'content-type': 'application/json' }
+      ;(req as { socket: { remoteAddress?: string } }).socket = { remoteAddress: '127.0.0.1' }
+      let status = 0
+      let body: unknown
+      const res = {
+        writeHead: (code: number) => { status = code },
+        end: (text: string) => { body = JSON.parse(text) },
+      } as unknown as ServerResponse
+      await handlers.get(path)!(req, res, peer)
+      return { status, body }
+    }
+    return { invoke, handlers }
+  }
+
+  it('rejects non-owner and malformed peers on all seven routes with 403', async () => {
+    const { invoke, handlers } = fixture()
+    const routes: Array<[string, string]> = [
+      [XAI_OAUTH_AUTH_STATUS_PATH, 'GET'],
+      [XAI_OAUTH_AUTH_LOGIN_PATH, 'POST'],
+      [XAI_OAUTH_AUTH_IMPORT_PATH, 'POST'],
+      [XAI_OAUTH_AUTH_MODELS_PATH, 'POST'],
+      [XAI_OAUTH_AUTH_PROXY_PATH, 'GET'],
+      [XAI_OAUTH_AUTH_OPTIONS_PATH, 'GET'],
+      [XAI_OAUTH_AUTH_LOGOUT_PATH, 'POST'],
+    ]
+    expect(handlers.size).toBe(7)
+    for (const [path, method] of routes) {
+      for (const peer of [{ principal: { kind: 'share-viewer' } }, {}, null, { principal: null }]) {
+        const result = await invoke(path, method, peer)
+        expect(result.status).toBe(403)
+        expect(result.body).toEqual({ error: 'forbidden' })
+      }
+    }
+  })
+
+  it('keeps owner and legacy undefined peers allowed', async () => {
+    const { invoke } = fixture()
+    expect((await invoke(XAI_OAUTH_AUTH_PROXY_PATH, 'GET', { principal: { kind: 'owner' } })).status).toBe(200)
+    expect((await invoke(XAI_OAUTH_AUTH_PROXY_PATH, 'GET', undefined)).status).toBe(200)
   })
 })
 

@@ -310,6 +310,20 @@ function trustedRequest(req: IncomingMessage): boolean {
   return isTrustedRequest(req.socket.remoteAddress, req.headers, req.method ?? 'GET')
 }
 
+/**
+ * Owner-only gate for plugin Web routes. `peer === undefined` keeps
+ * compatibility with 0.3 hosts and direct handler calls; on 0.4+ a defined
+ * peer is allowed only when its principal is the local owner (not, e.g., a
+ * shared-viewer principal).
+ */
+export function isOwnerPeer(peer: unknown): boolean {
+  if (peer === undefined) return true
+  if (typeof peer !== 'object' || peer === null) return false
+  const principal = (peer as { principal?: unknown }).principal
+  if (typeof principal !== 'object' || principal === null) return false
+  return (principal as { kind?: unknown }).kind === 'owner'
+}
+
 /** Trust header/remote shape for the plugin's Web routes. Exported for tests. */
 export function isTrustedRequest(
   remote: string | undefined,
@@ -495,18 +509,18 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_STATUS_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           json(res, 200, await auth.status())
         },
       }),
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_LOGIN_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           try {
             json(res, 200, await auth.signIn())
           } catch (error: unknown) {
@@ -517,9 +531,9 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_IMPORT_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           try {
             await auth.importGrok()
             json(res, 200, await auth.status())
@@ -531,9 +545,9 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_MODELS_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           try {
             const body = await readJson(req)
             const selected = typeof body === 'object' && body !== null && 'selected' in body
@@ -552,8 +566,8 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_PROXY_PATH,
-        handler: async (req, res) => {
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+        handler: async (req, res, peer) => {
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (req.method === 'GET') {
             return json(res, 200, readXaiProxySettings(configProxyUrl))
           }
@@ -584,8 +598,8 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_OPTIONS_PATH,
-        handler: async (req, res) => {
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+        handler: async (req, res, peer) => {
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (req.method === 'GET') {
             return json(res, 200, optionsResponse(cordisConfig, readStoredOptions()))
           }
@@ -604,9 +618,9 @@ export function registerXaiOAuthAuthRoutes(
       ctx.webServer.register({
         kind: 'exact',
         path: XAI_OAUTH_AUTH_LOGOUT_PATH,
-        handler: async (req, res) => {
+        handler: async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           try {
             await auth.signOut()
             json(res, 200, await auth.status())

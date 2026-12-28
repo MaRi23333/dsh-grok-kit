@@ -69,12 +69,15 @@ interface ExternalStore<T> {
   getSnapshot: () => T
 }
 
+interface ReadAttachmentResult {
+  ok: boolean
+  value?: { attachment?: { attachmentId?: string; mediaType?: string }; data?: Uint8Array }
+  error?: { code?: string; message?: string }
+}
+
 interface SessionBinding {
   session?: {
-    readAttachment?: (attachmentId: string) => Promise<{
-      ok: boolean
-      value?: { attachment: { attachmentId: string; mediaType: string }; data: Uint8Array }
-    }>
+    readAttachment?: (attachment: ImageRef | string) => Promise<ReadAttachmentResult>
     prompt?: (parts: Array<{ type: string; text: string }>, mode: string) => Promise<{ ok: boolean }>
     cancel?: () => Promise<{ ok: boolean }>
   }
@@ -188,20 +191,31 @@ function positiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
-interface ImageRef {
+export interface ImageRef {
   attachmentId: string
   mediaType: string
   bytes: number
   width: number
   height: number
   name?: string
+  coordinateSpace?: { width: number; height: number }
+  originalDimensions?: { width: number; height: number }
 }
 
-function imageRef(value: unknown): ImageRef | undefined {
+function positiveDimensions(value: unknown): { width: number; height: number } | undefined {
+  if (!isObject(value)) return undefined
+  return positiveInteger(value.width) && positiveInteger(value.height)
+    ? { width: value.width, height: value.height }
+    : undefined
+}
+
+export function imageRef(value: unknown): ImageRef | undefined {
   if (!isObject(value)) return undefined
   if (typeof value.attachmentId !== 'string' || value.attachmentId === '') return undefined
   if (typeof value.mediaType !== 'string' || !IMAGE_MEDIA_TYPES.has(value.mediaType)) return undefined
   if (!positiveInteger(value.bytes) || !positiveInteger(value.width) || !positiveInteger(value.height)) return undefined
+  const coordinateSpace = positiveDimensions(value.coordinateSpace)
+  const originalDimensions = positiveDimensions(value.originalDimensions)
   return {
     attachmentId: value.attachmentId,
     mediaType: value.mediaType,
@@ -209,7 +223,79 @@ function imageRef(value: unknown): ImageRef | undefined {
     width: value.width as number,
     height: value.height as number,
     ...typeof value.name === 'string' ? { name: value.name } : {},
+    ...coordinateSpace === undefined ? {} : { coordinateSpace },
+    ...originalDimensions === undefined ? {} : { originalDimensions },
   }
+}
+
+/** True only for a complete ImageAttachmentRef that can be passed to a 0.4 session. */
+export function isCompleteImageRef(value: unknown): value is ImageRef {
+  return imageRef(value) !== undefined
+}
+
+/** Extract the first balanced JSON object starting at `start` (handles nested objects and strings). */
+function extractBalancedObject(text: string, start: number): string | undefined {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]!
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') {
+      inString = true
+    } else if (char === '{') {
+      depth += 1
+    } else if (char === '}') {
+      depth -= 1
+      if (depth === 0) return text.slice(start, index + 1)
+    }
+  }
+  return undefined
+}
+
+/**
+ * Parse an edit-source value into either a complete ImageRef (full JSON,
+ * `attachment={...}` prefix, or an embedded `attachment={...}` inside a handle
+ * line) or a bare `sha256:...` attachment id. Nested `coordinateSpace` and
+ * `originalDimensions` objects are extracted without truncation.
+ */
+export function parseSourceAttachment(source: string): { ref?: ImageRef; attachmentId: string } | undefined {
+  let candidate: unknown
+  try {
+    candidate = JSON.parse(source.trim())
+  } catch {
+    candidate = undefined
+  }
+  if (!isObject(candidate)) {
+    const marker = 'attachment='
+    let from = 0
+    for (;;) {
+      const index = source.indexOf(marker, from)
+      if (index === -1) break
+      from = index + marker.length
+      let start = index + marker.length
+      while (start < source.length && /\s/u.test(source[start]!)) start += 1
+      if (source[start] !== '{') continue
+      const json = extractBalancedObject(source, start)
+      if (json === undefined) continue
+      try {
+        const parsed: unknown = JSON.parse(json)
+        const embeddedRef = imageRef(parsed)
+        if (embeddedRef !== undefined) return { ref: embeddedRef, attachmentId: embeddedRef.attachmentId }
+      } catch {
+        // Keep looking for another embedded reference.
+      }
+    }
+  }
+  const ref = imageRef(candidate)
+  if (ref !== undefined) return { ref, attachmentId: ref.attachmentId }
+  const id = /sha256:[a-f0-9]{64}/u.exec(source)?.[0]
+  return id === undefined ? undefined : { attachmentId: id }
 }
 
 function imageAttachments(block: unknown): ImageRef[] {
@@ -325,25 +411,66 @@ function useImageLoader(sessionId: string | undefined, sessions: SessionsService
       urls.current.delete(key)
     }
   }, [sessionId])
-  return useCallback(async (attachment: Pick<ImageRef, 'attachmentId'>): Promise<string> => {
+  return useCallback(async (attachment: ImageRef | Pick<ImageRef, 'attachmentId'>): Promise<string> => {
     if (typeof sessionId !== 'string' || sessionId === '' || typeof sessions?.binding !== 'function') throw new Error('Image session is unavailable')
+    const complete = isCompleteImageRef(attachment) ? attachment : undefined
     const key = `${sessionId}\0${attachment.attachmentId}`
     const cached = urls.current.get(key)
     if (cached !== undefined) return cached.url
-    const inflight = pending.current.get(key)
+    // An in-flight bare-id load never blocks a concurrent complete-ref load.
+    const pendingKey = `${key}\0${complete === undefined ? 'id' : 'ref'}`
+    const inflight = pending.current.get(pendingKey)
     if (inflight !== undefined) return inflight
     const request = (async () => {
-      const result = await sessions.binding(sessionId)?.session?.readAttachment?.(attachment.attachmentId)
-      if (result?.ok !== true || result.value?.attachment.attachmentId !== attachment.attachmentId) throw new Error('Image attachment could not be read')
+      const session = sessions.binding(sessionId)?.session
+      const readAttachment = session?.readAttachment
+      if (typeof readAttachment !== 'function') throw new Error('Image attachment could not be read')
+      const read = async (value: ImageRef | string): Promise<ReadAttachmentResult | undefined> => {
+        try {
+          return await readAttachment.call(session, value)
+        } catch {
+          return undefined
+        }
+      }
+      const valid = (result: ReadAttachmentResult | undefined): result is {
+        ok: true
+        value: { attachment: { attachmentId: string; mediaType?: string }; data: Uint8Array }
+      } => result?.ok === true
+        && result.value?.attachment?.attachmentId === attachment.attachmentId
+        && result.value.data instanceof Uint8Array
+      let result: ReadAttachmentResult | undefined
+      if (complete !== undefined) {
+        let threw = false
+        try {
+          result = await readAttachment.call(session, complete)
+        } catch {
+          threw = true
+        }
+        if (!valid(result)) {
+          const code = result?.error?.code
+          // Legacy 0.3 hosts only understand a bare attachmentId string. A 0.4
+          // storage failure (`session/attachment-invalid`) or cancellation is
+          // authoritative: never re-query those with a string.
+          const canFallback = threw || (result?.ok !== true
+            && code !== 'session/attachment-invalid' && code !== 'gateway/cancelled')
+          if (canFallback) result = await read(complete.attachmentId)
+        }
+      } else {
+        result = await read(attachment.attachmentId)
+      }
+      if (!valid(result)) throw new Error('Image attachment could not be read')
       if (disposed.current || activeSession.current !== sessionId) throw new Error('Image view is no longer active')
+      const existing = urls.current.get(key)
+      if (existing !== undefined) return existing.url
+      const mediaType = result.value.attachment.mediaType || (complete?.mediaType ?? 'application/octet-stream')
       const bytes = result.value.data.slice().buffer
-      const url = URL.createObjectURL(new Blob([bytes], { type: result.value.attachment.mediaType }))
+      const url = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
       urls.current.set(key, { sessionId, url })
       return url
     })().finally(() => {
-      pending.current.delete(key)
+      pending.current.delete(pendingKey)
     })
-    pending.current.set(key, request)
+    pending.current.set(pendingKey, request)
     return request
   }, [sessionId, sessions])
 }
@@ -473,7 +600,19 @@ function ImagineFrame({ attachment, load, t: translate, onOpen }: {
     return () => {
       live = false
     }
-  }, [attachment.attachmentId, attachment.bytes, attachment.height, attachment.mediaType, attachment.name, attachment.width, load])
+  }, [
+    attachment.attachmentId,
+    attachment.bytes,
+    attachment.coordinateSpace?.height,
+    attachment.coordinateSpace?.width,
+    attachment.height,
+    attachment.mediaType,
+    attachment.name,
+    attachment.originalDimensions?.height,
+    attachment.originalDimensions?.width,
+    attachment.width,
+    load,
+  ])
   if (error) return <div style={mediaCardStyles.muted}>{t('imageUiImageUnavailable')}</div>
   if (src === null) return <div style={mediaCardStyles.muted}>{t('imageUiLoadingImage')}</div>
   const label = attachment.name ?? TOOL_NAME
@@ -755,10 +894,8 @@ function SourceImages({ block, sessionId, sessions, openFile, t: translate }: Ca
   return <section aria-label={t('imageUiInputImages')} style={{ display: 'grid', gap: 8, width: '100%' }}>
     <strong style={sectionHeading}>{t('imageUiInputImages')}</strong>
     {sources.map((source, index) => {
-      let ref: ImageRef | undefined
-      try { ref = imageRef(JSON.parse(source.replace(/^attachment=/u, ''))) } catch { /* May be a path or handle. */ }
-      const id = /sha256:[a-f0-9]{64}/u.exec(source)?.[0]
-      if (ref !== undefined || id !== undefined) return <SourceAttachment key={index} id={ref?.attachmentId ?? id!} load={load} t={t} />
+      const parsed = parseSourceAttachment(source)
+      if (parsed !== undefined) return <SourceAttachment key={index} id={parsed.attachmentId} attachment={parsed.ref} load={load} t={t} />
       if (/^data:image\/(png|jpeg|webp);base64,/iu.test(source)) return <img key={index} src={source} alt={`${t('imageUiInputImage')} ${index + 1}`} style={{ maxWidth: 240, maxHeight: 160, objectFit: 'contain' }} />
       if (/^https?:\/\//iu.test(source)) return <a key={index} href={source} target="_blank" rel="noreferrer">{`${t('imageUiInputImage')} ${index + 1} ${t('imageUiRemoteLink')}`}</a>
       return <div key={index} style={{ overflowWrap: 'anywhere' }}>{source}{openFile ? <button type="button" style={mediaCardStyles.action} onClick={() => openFile(source)}>{t('imageUiOpenInput')}</button> : null}</div>
@@ -766,7 +903,12 @@ function SourceImages({ block, sessionId, sessions, openFile, t: translate }: Ca
   </section>
 }
 
-function SourceAttachment({ id, load, t: translate }: { id: string; load: (ref: Pick<ImageRef, 'attachmentId'>) => Promise<string>; t: ImagineTranslate }) {
+function SourceAttachment({ id, attachment, load, t: translate }: {
+  id: string
+  attachment?: ImageRef
+  load: (ref: ImageRef | Pick<ImageRef, 'attachmentId'>) => Promise<string>
+  t: ImagineTranslate
+}) {
   const t = translate ?? FALLBACK_TRANSLATE
   const [src, setSrc] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -774,10 +916,23 @@ function SourceAttachment({ id, load, t: translate }: { id: string; load: (ref: 
     let live = true
     setSrc(null)
     setFailed(false)
-    // Session readAttachment requires only the opaque id; display metadata is returned by the host.
-    load({ attachmentId: id }).then(value => { if (live) setSrc(value) }).catch(() => { if (live) setFailed(true) })
+    // Complete refs carry 0.4's ImageAttachmentRef; bare ids stay readable on 0.3 hosts.
+    load(attachment ?? { attachmentId: id }).then(value => { if (live) setSrc(value) }).catch(() => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [id, load])
+  }, [
+    id,
+    attachment?.attachmentId,
+    attachment?.bytes,
+    attachment?.coordinateSpace?.height,
+    attachment?.coordinateSpace?.width,
+    attachment?.height,
+    attachment?.mediaType,
+    attachment?.name,
+    attachment?.originalDimensions?.height,
+    attachment?.originalDimensions?.width,
+    attachment?.width,
+    load,
+  ])
   return src
     ? <img src={src} alt={t('imageUiInputImages')} style={{ maxWidth: 240, maxHeight: 160, objectFit: 'contain' }} />
     : <div style={mediaCardStyles.muted}>{failed ? t('imageUiInputReadFailed') : t('imageUiLoadingInput')}{id}</div>

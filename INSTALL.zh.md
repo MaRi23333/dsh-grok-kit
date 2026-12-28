@@ -16,7 +16,7 @@
 桌面与 Web 的插件安装和启用状态独立；已在 Web 中安装的插件需要另行装到桌面端。
 
 1. 打开桌面客户端，在侧栏进入 **插件（Plugins）→ 添加插件（Add plugin）**。
-2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.3.1` 固定本版。
+2. 输入 `dsh-grok-kit@latest` 并安装，或输入 `dsh-grok-kit@0.3.2` 固定本版。
 3. 安装完成后点击 **立即启用（Enable now）**；直接关闭对话框会保留安装结果，但不会启用插件。
 4. 若界面提示需要重启，通过应用菜单或托盘的 **Quit / 退出** 完整退出后重开；仅关闭窗口可能只是隐藏应用。随后在 **设置 → xAI Grok** 中确认入口出现。
 
@@ -47,16 +47,16 @@ dsh plugin --profile web add dsh-grok-kit@latest
 pnpm dsh plugin --profile web add dsh-grok-kit@latest
 ```
 
-也可以固定安装 0.3.1：
+也可以固定安装 0.3.2：
 
 ```sh
-dsh plugin --profile web add dsh-grok-kit@0.3.1
+dsh plugin --profile web add dsh-grok-kit@0.3.2
 ```
 
 如果 PATH 中没有 `dsh`，可以用 `npx` 在固定版本的 Web 宿主中安装。
 
 ```sh
-npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add dsh-grok-kit@0.3.1
+npx @deepseek-ai/dsh@0.3.0-rc.3 plugin --profile web add dsh-grok-kit@0.3.2
 npx @deepseek-ai/dsh@0.3.0-rc.3 web
 ```
 
@@ -71,7 +71,7 @@ dsh plugin --profile web add dsh-grok-kit@latest
 也可以按 Git 标签安装固定版本：
 
 ```sh
-dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.1
+dsh plugin --profile web add github:MaRi23333/dsh-grok-kit#v0.3.2
 ```
 
 不带版本引用的 `github:MaRi23333/dsh-grok-kit` 会跟随 `main`，**不是**可复现锚点。

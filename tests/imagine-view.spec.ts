@@ -78,7 +78,7 @@ vi.mock('react/jsx-runtime', () => {
   return { jsx, jsxs: jsx, Fragment: Symbol.for('Fragment') }
 })
 
-import { applyImagineViews, regenerateText } from '../src/client/imagine-view.tsx'
+import { applyImagineViews, isCompleteImageRef, parseSourceAttachment, regenerateText } from '../src/client/imagine-view.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
 interface Registration {
@@ -735,9 +735,15 @@ describe('image lightbox lifecycle', () => {
     const sessions = {
       binding: () => ({
         session: {
-          readAttachment: (attachmentId: string) => Promise.resolve({
+          readAttachment: (attachment: unknown) => Promise.resolve({
             ok: true,
-            value: { attachment: { attachmentId, mediaType: 'image/png' }, data: new Uint8Array([1, 2, 3]) },
+            value: {
+              attachment: {
+                attachmentId: typeof attachment === 'string' ? attachment : (attachment as { attachmentId: string }).attachmentId,
+                mediaType: 'image/png',
+              },
+              data: new Uint8Array([1, 2, 3]),
+            },
           }),
         },
       }),
@@ -773,3 +779,255 @@ describe('image lightbox lifecycle', () => {
     expect(again.dialog?.['open']).toBe(true)
   })
 })
+
+// ---------------------------------------------------------------------------
+// DSH 0.4 ImageAttachmentRef compatibility
+// ---------------------------------------------------------------------------
+
+/** Expand components once while attaching the effect runtime and keep the host tree. */
+function renderTree(runtime: HookRuntime, view: (props: Record<string, unknown>) => unknown, props: Record<string, unknown>): unknown {
+  runtime.beginPass()
+  const hosts: HostNode[] = []
+  const expand = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(expand)
+    if (node === null || node === undefined || typeof node !== 'object') return node
+    const element = node as { type: unknown; props: Record<string, unknown>; ref?: unknown }
+    if (typeof element.type === 'function') {
+      return expand((element.type as (inner: Record<string, unknown>) => unknown)(element.props))
+    }
+    hosts.push({ ref: element.ref ?? element.props.ref, node: {}, onClose: element.props.onClose })
+    return { ...element, props: { ...element.props, children: expand(element.props.children) } }
+  }
+  const tree = expand(view(props))
+  runtime.commit(hosts)
+  return tree
+}
+
+function stubDownloadDocument() {
+  const clicked: Array<{ href: string; download: string }> = []
+  const anchor = {
+    href: '',
+    download: '',
+    rel: '',
+    click: () => { clicked.push({ href: anchor.href, download: anchor.download }) },
+    remove: () => undefined,
+  }
+  const createElement = vi.fn(() => anchor)
+  vi.stubGlobal('document', { createElement, body: { append: vi.fn() } })
+  return { clicked, createElement }
+}
+
+const FULL_IMAGE_REF = {
+  ...IMAGE_REF,
+  coordinateSpace: { width: 64, height: 32 },
+  originalDimensions: { width: 128, height: 64 },
+}
+
+function stubObjectUrls(url = 'blob:imagine/full') {
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => url)
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+}
+
+function readOk(attachment: unknown) {
+  const attachmentId = typeof attachment === 'string'
+    ? attachment
+    : (attachment as { attachmentId: string }).attachmentId
+  return {
+    ok: true,
+    value: { attachment: { attachmentId, mediaType: 'image/png' }, data: new Uint8Array([1, 2, 3]) },
+  }
+}
+
+describe('DSH 0.4 ImageAttachmentRef compatibility', () => {
+  afterEach(() => {
+    hookRuntime.current = null
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps nested coordinateSpace and originalDimensions through imageRef and parses embedded refs', () => {
+    const parsed = parseSourceAttachment(`handle line attachment=${JSON.stringify(FULL_IMAGE_REF)} trailing`)
+    expect(parsed?.ref).toEqual(FULL_IMAGE_REF)
+    expect(parsed?.attachmentId).toBe(FULL_IMAGE_REF.attachmentId)
+    expect(isCompleteImageRef(FULL_IMAGE_REF)).toBe(true)
+    expect(isCompleteImageRef({ attachmentId: FULL_IMAGE_REF.attachmentId })).toBe(false)
+    // Invalid nested dimensions are dropped rather than corrupting the ref.
+    expect(parseSourceAttachment(JSON.stringify({
+      ...FULL_IMAGE_REF,
+      coordinateSpace: { width: 0, height: 10 },
+    }))?.ref?.coordinateSpace).toBeUndefined()
+    expect(parseSourceAttachment(`sha256:${'d'.repeat(64)}`)).toEqual({
+      attachmentId: `sha256:${'d'.repeat(64)}`,
+    })
+  })
+
+  it('preview passes the full ImageAttachmentRef object to readAttachment', async () => {
+    stubObjectUrls()
+    const readAttachment = vi.fn(async (attachment: unknown) => readOk(attachment))
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine')
+    const props = {
+      block: settledBlock('grok_imagine', { prompt: 'p' }, [{ type: 'image', attachment: FULL_IMAGE_REF }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment } }) },
+    }
+    renderTree(runtime, view, props)
+    await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledTimes(1))
+    const argument = readAttachment.mock.calls[0]![0]
+    expect(typeof argument).toBe('object')
+    expect(argument).toEqual(FULL_IMAGE_REF)
+    expect((argument as { coordinateSpace?: unknown }).coordinateSpace).toEqual({ width: 64, height: 32 })
+    expect((argument as { originalDimensions?: unknown }).originalDimensions).toEqual({ width: 128, height: 64 })
+    await settle()
+    const tree = renderTree(runtime, view, props)
+    expect(collectElements(tree).some(element => element.type === 'img' && element.props.src === 'blob:imagine/full')).toBe(true)
+  })
+
+  it('download uses the full ref load path and saves with the blob URL and filename', async () => {
+    stubObjectUrls()
+    const { clicked } = stubDownloadDocument()
+    const readAttachment = vi.fn(async (attachment: unknown) => readOk(attachment))
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine')
+    const tree = renderTree(runtime, view, {
+      block: settledBlock('grok_imagine', { prompt: 'p' }, [{ type: 'image', attachment: FULL_IMAGE_REF }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment } }) },
+    })
+    await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledTimes(1))
+    expect(readAttachment.mock.calls[0]![0]).toEqual(FULL_IMAGE_REF)
+    const download = findButton(tree, en.imageUiDownload)
+    expect(download).toBeDefined()
+    download!()
+    await vi.waitFor(() => expect(clicked).toHaveLength(1))
+    expect(clicked[0]).toEqual({ href: 'blob:imagine/full', download: 'grok-imagine-edit.png' })
+    expect(readAttachment.mock.calls.some(call => typeof call[0] === 'string')).toBe(false)
+  })
+
+  it('SourceImages passes complete attachment={...} refs including nested dimensions and handle lines', async () => {
+    stubObjectUrls()
+    const readAttachment = vi.fn(async (attachment: unknown) => readOk(attachment))
+    const sourceA = {
+      attachmentId: `sha256:${'c'.repeat(64)}`,
+      mediaType: 'image/png',
+      bytes: 111,
+      width: 10,
+      height: 20,
+      name: 'input-a.png',
+      coordinateSpace: { width: 100, height: 200 },
+      originalDimensions: { width: 400, height: 800 },
+    }
+    const sourceB = {
+      attachmentId: `sha256:${'e'.repeat(64)}`,
+      mediaType: 'image/jpeg',
+      bytes: 222,
+      width: 30,
+      height: 40,
+      name: 'input-b.jpg',
+      originalDimensions: { width: 120, height: 160 },
+    }
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine_edit')
+    renderTree(runtime, view, {
+      block: settledBlock('grok_imagine_edit', {
+        prompt: 'p',
+        image: `attachment=${JSON.stringify(sourceA)}`,
+        images: [`handle line: attachment=${JSON.stringify(sourceB)} tail`],
+      }, [{ type: 'text', text: 'edit result' }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment } }) },
+    })
+    await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledTimes(2))
+    const args = readAttachment.mock.calls.map(call => call[0])
+    expect(args[0]).toEqual(sourceA)
+    expect(args[1]).toEqual(sourceB)
+    expect(args.every(arg => typeof arg === 'object')).toBe(true)
+  })
+
+  it.each(['error-result', 'throw'] as const)('renders localized failure for an incomplete bare id on a 0.4-strict host (%s)', async mode => {
+    const strictRead = vi.fn(async () => {
+      if (mode === 'throw') throw new Error('gateway rejected non-object attachment')
+      return { ok: false, error: { code: 'gateway/bad-request' } }
+    })
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine_edit')
+    const sourceId = `sha256:${'d'.repeat(64)}`
+    const props = {
+      block: settledBlock('grok_imagine_edit', { prompt: 'p', image: sourceId }, [{ type: 'text', text: 'edit result' }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment: strictRead } }) },
+      t: zhT,
+    }
+    renderTree(runtime, view, props)
+    await vi.waitFor(() => expect(strictRead).toHaveBeenCalledTimes(1))
+    expect(strictRead).toHaveBeenCalledWith(sourceId)
+    await settle()
+    const tree = renderTree(runtime, view, props)
+    const out = renderDeep(tree)
+    expect(out.texts.join(' ')).toContain(zh.imageUiInputReadFailed)
+    expect(out.texts.join(' ')).toContain(sourceId)
+  })
+
+  it.each(['throw', 'error-result'] as const)('legacy 0.3 host falls back to string attachmentId (%s)', async mode => {
+    stubObjectUrls()
+    const { clicked } = stubDownloadDocument()
+    const readAttachment = vi.fn(async (attachment: unknown) => {
+      if (typeof attachment !== 'string') {
+        if (mode === 'throw') throw new Error('legacy host expects a bare attachmentId')
+        return { ok: false, error: { code: 'gateway/bad-request' } }
+      }
+      return readOk(attachment)
+    })
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine')
+    const props = {
+      block: settledBlock('grok_imagine', { prompt: 'p' }, [{ type: 'image', attachment: FULL_IMAGE_REF }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment } }) },
+    }
+    renderTree(runtime, view, props)
+    await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledTimes(2))
+    expect(readAttachment.mock.calls[0]![0]).toEqual(FULL_IMAGE_REF)
+    expect(readAttachment.mock.calls[1]![0]).toBe(FULL_IMAGE_REF.attachmentId)
+    await settle()
+    const loaded = renderTree(runtime, view, props)
+    expect(collectElements(loaded).some(element => element.type === 'img' && element.props.src === 'blob:imagine/full')).toBe(true)
+    const download = findButton(loaded, en.imageUiDownload)
+    expect(download).toBeDefined()
+    download!()
+    await vi.waitFor(() => expect(clicked).toHaveLength(1))
+    expect(clicked[0]).toEqual({ href: 'blob:imagine/full', download: 'grok-imagine-edit.png' })
+  })
+
+  it('0.4 storage failure does not retry with a string and renders unavailable', async () => {
+    stubObjectUrls()
+    const readAttachment = vi.fn(async (_attachment: unknown) => ({
+      ok: false,
+      error: { code: 'session/attachment-invalid', message: 'attachment missing from store' },
+    }))
+    const runtime = createHookRuntime()
+    hookRuntime.current = runtime
+    const view = toolViewFor(captureRegistrations(), 'grok_imagine')
+    const props = {
+      block: settledBlock('grok_imagine', { prompt: 'p' }, [{ type: 'image', attachment: FULL_IMAGE_REF }]),
+      sessionId: 's1',
+      sessions: { binding: () => ({ session: { readAttachment } }) },
+    }
+    renderTree(runtime, view, props)
+    await vi.waitFor(() => expect(readAttachment).toHaveBeenCalledTimes(1))
+    await settle()
+    const tree = renderTree(runtime, view, props)
+    expect(readDeepText(tree)).toContain(en.imageUiImageUnavailable)
+    expect(readAttachment).toHaveBeenCalledTimes(1)
+    expect(readAttachment.mock.calls[0]![0]).toEqual(FULL_IMAGE_REF)
+  })
+})
+
+function readDeepText(node: unknown): string {
+  return renderDeep(node).texts.join(' ')
+}

@@ -25,7 +25,7 @@ async function fixture(options: { enabled?: boolean | (() => boolean); bytes?: n
   const ref = { attachmentId: `sha256:${'a'.repeat(64)}`, name: 'unsafe-name.mp4', bytes: data.byteLength } as FileAttachmentRef
   const readFileStream = vi.fn((_ref: FileAttachmentRef, _signal?: AbortSignal): AsyncIterable<Uint8Array> => (async function* () { yield data })())
   const tasks = vi.fn(async () => [{ taskId: ID, state: options.state ?? 'done', attachment: ref }])
-  let handler!: (req: IncomingMessage, res: ServerResponse) => Promise<void>
+  let handler!: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>
   const unregister = vi.fn()
   let dispose!: () => void
   const ctx = {
@@ -39,7 +39,14 @@ async function fixture(options: { enabled?: boolean | (() => boolean); bytes?: n
     maxBytes: options.maxBytes,
     resolveAttachments: () => ({ readFileStream }) as unknown as AttachmentStore,
   })
-  const server = createServer((req, res) => { void handler(req, res).catch(() => { res.statusCode = 500; res.end() }) })
+  const peerFor = (req: IncomingMessage): unknown => {
+    const marker = req.headers['x-test-peer']
+    if (marker === 'share-viewer') return { principal: { kind: 'share-viewer' } }
+    if (marker === 'owner') return { principal: { kind: 'owner' } }
+    if (marker === 'malformed') return {}
+    return undefined
+  }
+  const server = createServer((req, res) => { void handler(req, res, peerFor(req)).catch(() => { res.statusCode = 500; res.end() }) })
   servers.push(server)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -96,6 +103,17 @@ describe('task-scoped video download route', () => {
     expect(await f.rawStatus({ host: 'evil.example' })).toBe(403)
     expect(await f.rawStatus({ 'sec-fetch-site': 'cross-site' })).toBe(403)
     expect(f.readFileStream).not.toHaveBeenCalled()
+  })
+
+  it('rejects non-owner and malformed peers with 403 and allows owner/undefined peers', async () => {
+    const denied = await fixture()
+    expect((await denied.request(`?taskId=${ID}`, { headers: { 'x-test-peer': 'share-viewer' } })).status).toBe(403)
+    expect((await denied.request(`?taskId=${ID}`, { headers: { 'x-test-peer': 'malformed' } })).status).toBe(403)
+    expect(denied.tasks).not.toHaveBeenCalled()
+    expect(denied.readFileStream).not.toHaveBeenCalled()
+    const allowed = await fixture()
+    expect((await allowed.request(`?taskId=${ID}`, { headers: { 'x-test-peer': 'owner' } })).status).toBe(200)
+    expect((await allowed.request(`?taskId=${ID}`)).status).toBe(200)
   })
 
   it('blocks disabled, unidentified, unknown and unfinished tasks', async () => {

@@ -27,13 +27,19 @@ describe('bundle composition', () => {
   it('declares a dsh bundle and web client half without dsh-web dependency', async () => {
     const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
       name: string
-      dsh: { bundle: { patch: string }; client: { platform: string } }
+      dsh: { bundle: { patch: string }; client: { platform: string; inject: string[] } }
       peerDependencies: Record<string, string>
       dependencies?: Record<string, string>
     }
     expect(manifest.name).toBe('dsh-grok-kit')
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
+    expect(manifest.dsh.client.inject).not.toContain('@deepseek-ai/dsh-client-runtime')
+    expect(manifest.dsh.client.inject).toEqual(expect.arrayContaining([
+      '@deepseek-ai/dsh-client-ui-settings',
+      '@deepseek-ai/dsh-client-ui-slots',
+      '@deepseek-ai/dsh-client-locale',
+    ]))
     expect(manifest.dependencies?.['@deepseek-ai/dsh-tools']).toBeUndefined()
     expect(manifest.peerDependencies['@deepseek-ai/dsh-web']).toBeUndefined()
     expect(manifest.peerDependencies['@earendil-works/pi-ai']).toBeTruthy()

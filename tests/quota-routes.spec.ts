@@ -22,7 +22,7 @@ const AVAILABLE: QuotaSnapshot = {
   plan: 'SuperGrok',
 }
 
-type RouteHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+type RouteHandler = (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>
 
 function mockCtx(): {
   ctx: Parameters<typeof registerGrokQuotaRoute>[0]
@@ -94,8 +94,8 @@ function setup(stubs: ClientStubs = {}) {
   return { client, handlers, disposers }
 }
 
-async function call(handler: RouteHandler, req: IncomingMessage, res: MockResponse) {
-  await handler(req, res as unknown as ServerResponse)
+async function call(handler: RouteHandler, req: IncomingMessage, res: MockResponse, peer?: unknown) {
+  await handler(req, res as unknown as ServerResponse, peer)
   return {
     status: res.statusCode,
     headers: res.headers,
@@ -135,6 +135,21 @@ describe('GET /plugins/dsh-grok-kit/quota', () => {
     expect((await call(handlers.get(GROK_QUOTA_PATH)!, mockReq({ remote: '192.168.1.5' }), new MockResponse())).status).toBe(403)
     expect((await call(handlers.get(GROK_QUOTA_PATH)!, mockReq({ headers: { 'sec-fetch-site': 'cross-site' } }), new MockResponse())).status).toBe(403)
     expect((await call(handlers.get(GROK_QUOTA_PATH)!, mockReq({ headers: { host: 'attacker.example' } }), new MockResponse())).status).toBe(403)
+  })
+
+  it('rejects non-owner and malformed peers with 403 and allows owner/undefined peers', async () => {
+    const handler = setup().handlers.get(GROK_QUOTA_PATH)!
+    for (const peer of [{ principal: { kind: 'share-viewer' } }, {}, null, { principal: null }]) {
+      const denied = await call(handler, mockReq(), new MockResponse(), peer)
+      expect(denied.status).toBe(403)
+      expect(denied.body).toEqual({ error: 'forbidden' })
+    }
+    const { handlers, client } = setup()
+    const route = handlers.get(GROK_QUOTA_PATH)!
+    expect((await call(route, mockReq(), new MockResponse(), { principal: { kind: 'share-viewer' } })).status).toBe(403)
+    expect(client.getSpy).not.toHaveBeenCalled()
+    expect((await call(route, mockReq(), new MockResponse(), { principal: { kind: 'owner' } })).status).toBe(200)
+    expect((await call(route, mockReq(), new MockResponse(), undefined)).status).toBe(200)
   })
 
   it('returns a fixed error body when the client throws, without echoing diagnostics', async () => {

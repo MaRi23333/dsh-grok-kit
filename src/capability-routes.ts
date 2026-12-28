@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { errorStatus, isTrustedRequest, readJson } from './auth-routes.ts'
+import { errorStatus, isOwnerPeer, isTrustedRequest, readJson } from './auth-routes.ts'
 import { sanitizeDiagnosticMessage, type CapabilityTracker } from './capabilities.ts'
 import { VideoIdentityConflictError } from './video-core.ts'
 
@@ -48,10 +48,10 @@ function json(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+type Handler = (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>
 function guarded(handler: Handler): Handler {
-  return async (req, res) => {
-    try { await handler(req, res) } catch (error) {
+  return async (req, res, peer) => {
+    try { await handler(req, res, peer) } catch (error) {
       // An identity conflict is a retryable 403, not a server fault: the
       // manager aborted before mutating anything, so the client can re-read
       // the current account's list and repeat the action if still intended.
@@ -123,18 +123,18 @@ export function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabili
     const routes = [
       ctx.webServer.register({
         kind: 'exact', path: GROK_CAPABILITIES_PATH,
-        handler: guarded(async (req, res) => {
+        handler: guarded(async (req, res, peer) => {
           if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (!await options.authenticated()) tracker.reset()
           json(res, 200, tracker.snapshot(videoEnabled()))
         }),
       }),
       ctx.webServer.register({
         kind: 'exact', path: GROK_VIDEO_TASKS_PATH,
-        handler: guarded(async (req, res) => {
+        handler: guarded(async (req, res, peer) => {
           if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (!videoEnabled()) return json(res, 409, { error: 'video is disabled by the plugin configuration' })
           // Capture the partition before any asynchronous admission/body work.
           // Otherwise a switch while authenticated() or readJson() is pending
@@ -156,9 +156,9 @@ export function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabili
       }),
       ctx.webServer.register({
         kind: 'exact', path: GROK_VIDEO_RESUME_PATH,
-        handler: guarded(async (req, res) => {
+        handler: guarded(async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (!videoEnabled()) return json(res, 409, { error: 'video is disabled by the plugin configuration' })
           const identity = await options.identity?.()
           if (!await unchanged(identity)) return json(res, 403, { error: 'account cannot be identified' })
@@ -186,9 +186,9 @@ export function registerGrokCapabilityRoutes(ctx: Context, options: GrokCapabili
       }),
       ctx.webServer.register({
         kind: 'exact', path: GROK_VIDEO_CLEAR_PATH,
-        handler: guarded(async (req, res) => {
+        handler: guarded(async (req, res, peer) => {
           if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           if (!videoEnabled()) return json(res, 409, { error: 'video is disabled by the plugin configuration' })
           // Capture the partition before any asynchronous admission/body work.
           // Otherwise a switch while authenticated() or readJson() is pending

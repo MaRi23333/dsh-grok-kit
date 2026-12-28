@@ -2,6 +2,16 @@
 
 ## 未发布 / Unreleased
 
+## 0.3.2（2026-12-28）
+
+- 适配 DSH 0.4.0-rc.1：Imagine 图片预览、下载及编辑原图展示向 `session.readAttachment` 传入完整的 `ImageAttachmentRef`，并为旧版 0.3 宿主和不完整的引用保留回退与错误处理。
+- 插件 Web 设置、能力、额度和视频文件路由拒绝非所有者身份（如 0.4 的 `share-viewer`）访问。
+- 从 `dsh.client.inject` 移除已废弃的 `@deepseek-ai/dsh-client-runtime`。
+
+- Supports DSH 0.4.0-rc.1: Imagine image preview, download, and edit-source display now pass the complete `ImageAttachmentRef` to `session.readAttachment`, with graceful fallback and error handling for legacy 0.3 hosts and incomplete references.
+- Plugin Web settings, capability, quota, and video file routes now reject non-owner principals such as 0.4's `share-viewer`.
+- Removes the obsolete `@deepseek-ai/dsh-client-runtime` from `dsh.client.inject`.
+
 ## 0.3.1（2026-12-18）
 
 - 适配 DSH Core 0.3.0-rc.3（宿主 pi-ai 1.9.0），保留 0.2.2-rc.5 和 0.2.3-alpha.4 的兼容支持。

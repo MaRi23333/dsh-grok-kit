@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ServerResponse } from 'node:http'
-import { isTrustedRequest } from './auth-routes.ts'
+import { isOwnerPeer, isTrustedRequest } from './auth-routes.ts'
 import { VideoIdentityConflictError } from './video-core.ts'
 import { DEFAULT_VIDEO_MAX_BYTES, GROK_VIDEO_FILE_PATH } from './video-config.ts'
 
@@ -59,9 +59,9 @@ export function registerGrokVideoFileRoute(ctx: Context, options: VideoFileRoute
     const unregister = ctx.webServer.register({
       kind: 'exact',
       path: GROK_VIDEO_FILE_PATH,
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         if (req.method !== 'GET') return fail(res, 405, 'method not allowed')
-        if (!isTrustedRequest(req.socket.remoteAddress, req.headers, req.method)) return fail(res, 403, 'forbidden')
+        if (!isOwnerPeer(peer) || !isTrustedRequest(req.socket.remoteAddress, req.headers, req.method ?? 'GET')) return fail(res, 403, 'forbidden')
         if (disposed) return fail(res, 503, 'video downloads are unavailable')
         if (!enabled()) return fail(res, 409, 'video generation is disabled')
         const controller = new AbortController()

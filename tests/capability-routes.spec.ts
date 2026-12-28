@@ -26,7 +26,7 @@ const HOST = '127.0.0.1:3080'
 const ISO = '2026-01-02T03:04:05.000Z'
 const TASK = { taskId: UUID, state: 'pending', model: 'grok-imagine-video-1.5', createdAt: ISO, updatedAt: ISO, prompt: 'animate' }
 
-type RouteHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+type RouteHandler = (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>
 
 function mockCtx(): {
   ctx: Parameters<typeof registerGrokCapabilityRoutes>[0]
@@ -92,8 +92,8 @@ function setup(overrides: Partial<GrokCapabilityRouteOptions> = {}, videoEnabled
   return { tracker, tasks, resume, clear, authenticated, handlers, disposers }
 }
 
-async function call(handler: RouteHandler, req: IncomingMessage, res: MockResponse) {
-  await handler(req, res as unknown as ServerResponse)
+async function call(handler: RouteHandler, req: IncomingMessage, res: MockResponse, peer?: unknown) {
+  await handler(req, res as unknown as ServerResponse, peer)
   return {
     status: res.statusCode,
     headers: res.headers,
@@ -102,6 +102,40 @@ async function call(handler: RouteHandler, req: IncomingMessage, res: MockRespon
 }
 
 const POST_HEADERS = { origin: `http://${HOST}`, 'content-type': 'application/json' }
+
+describe('owner-only Peer gate', () => {
+  const requests = (): Array<{ path: string; req: IncomingMessage }> => [
+    { path: GROK_CAPABILITIES_PATH, req: mockReq() },
+    { path: GROK_VIDEO_TASKS_PATH, req: mockReq() },
+    { path: GROK_VIDEO_RESUME_PATH, req: mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ taskId: UUID }) }) },
+    { path: GROK_VIDEO_CLEAR_PATH, req: mockReq({ method: 'POST', headers: POST_HEADERS, body: JSON.stringify({ scope: 'done' }) }) },
+  ]
+
+  it('rejects share-viewer and malformed peers on all four routes with 403', async () => {
+    const { handlers, tasks, resume, clear } = setup()
+    for (const { path, req } of requests()) {
+      const handler = handlers.get(path)!
+      for (const peer of [{ principal: { kind: 'share-viewer' } }, {}, null]) {
+        const result = await call(handler, req, new MockResponse(), peer)
+        expect(result.status).toBe(403)
+        expect(result.body).toEqual({ error: 'forbidden' })
+      }
+    }
+    expect(tasks).not.toHaveBeenCalled()
+    expect(resume).not.toHaveBeenCalled()
+    expect(clear).not.toHaveBeenCalled()
+  })
+
+  it('keeps owner and legacy undefined peers allowed on all four routes', async () => {
+    for (const peer of [{ principal: { kind: 'owner' } }, undefined]) {
+      for (const { path, req } of requests()) {
+        const { handlers } = setup()
+        const result = await call(handlers.get(path)!, req, new MockResponse(), peer)
+        expect(result.status).toBe(200)
+      }
+    }
+  })
+})
 
 describe('GET /capabilities', () => {
   it('serves the tracker snapshot with no-store headers and no probe', async () => {

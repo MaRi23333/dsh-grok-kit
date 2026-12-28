@@ -9,7 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import { isTrustedRequest } from './auth-routes.ts'
+import { isOwnerPeer, isTrustedRequest } from './auth-routes.ts'
 import type { SuperGrokQuotaClient } from './quota.ts'
 
 export const GROK_QUOTA_PATH = '/plugins/dsh-grok-kit/quota'
@@ -41,10 +41,10 @@ export function registerGrokQuotaRoute(ctx: Context, client: SuperGrokQuotaClien
     const dispose = ctx.webServer.register({
       kind: 'exact',
       path: GROK_QUOTA_PATH,
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         try {
           if (req.method !== 'GET') return json(res, 405, { error: 'method not allowed' })
-          if (!trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
+          if (!isOwnerPeer(peer) || !trustedRequest(req)) return json(res, 403, { error: 'forbidden' })
           const abort = new AbortController()
           inFlight.add(abort)
           const onClose = () => { if (!res.writableEnded) abort.abort(new Error('client disconnected')) }
